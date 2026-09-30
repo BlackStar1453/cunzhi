@@ -130,7 +130,35 @@ watch(() => props.appConfig.reply, (newReplyConfig) => {
 
 // Telegram事件监听器
 let telegramUnlisten: (() => void) | null = null
+let telegramStatusUnlisten: (() => void) | null = null
 let unmounted = false
+
+// Telegram 监听状态（ADR-0003）：轮询出错 / 被别的进程占用时在卡片上提示，恢复后清掉
+const telegramStatusText = ref('')
+
+async function setupTelegramStatusListener() {
+  try {
+    const unlisten = await listen('telegram-status', (event) => {
+      const payload = event.payload as any
+      if (payload?.request_id && payload.request_id !== props.request?.id)
+        return
+      if (payload?.state === 'ok')
+        telegramStatusText.value = ''
+      else if (payload?.state === 'conflict')
+        telegramStatusText.value = `Telegram 未监听：${payload.detail}`
+      else
+        telegramStatusText.value = `Telegram 监听异常：${payload?.detail ?? ''}`
+    })
+    if (unmounted) {
+      unlisten()
+      return
+    }
+    telegramStatusUnlisten = unlisten
+  }
+  catch (error) {
+    console.error('🎯 [McpPopup] 设置Telegram状态监听器失败:', error)
+  }
+}
 
 // 监听请求变化
 watch(() => props.request, (newRequest) => {
@@ -230,6 +258,7 @@ function handleTextUpdate(text: string) {
 onMounted(() => {
   loadReplyConfig()
   setupTelegramListener()
+  setupTelegramStatusListener()
 })
 
 // 组件卸载时清理监听器
@@ -238,10 +267,14 @@ onUnmounted(() => {
   if (telegramUnlisten) {
     telegramUnlisten()
   }
+  if (telegramStatusUnlisten) {
+    telegramStatusUnlisten()
+  }
 })
 
 // 重置表单
 function resetForm() {
+  telegramStatusText.value = ''
   selectedOptions.value = []
   userInput.value = ''
   draggedImages.value = []
@@ -463,6 +496,9 @@ Here is my original instruction:
     <!-- 内容区域 - 可滚动 -->
     <div class="flex-1 overflow-y-auto scrollbar-thin">
       <QueueCardBar v-if="isHost" />
+      <div v-if="telegramStatusText" class="mx-2 mt-2 px-3 py-1.5 text-xs rounded bg-warning-100 text-warning-700 border border-warning-300">
+        {{ telegramStatusText }}
+      </div>
 
       <!-- 消息内容 - 允许选中 -->
       <div class="mx-2 mt-2 mb-1 px-4 py-3 bg-black-100 rounded-lg select-text" data-guide="popup-content">

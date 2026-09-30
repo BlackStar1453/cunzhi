@@ -5,25 +5,17 @@ use std::path::Path;
 
 use crate::mcp::types::PopupRequest;
 
-/// 向你提问并等回答（ADR-0001）：macOS / Linux 优先交给唯一的提问窗口排队，
-/// 纯 Telegram 模式、Windows、或提问窗口起不来时退回「一次提问一个进程」。
+/// 向你提问并等回答（ADR-0001）：macOS / Linux 一律先交给唯一的提问窗口排队
+/// （纯 Telegram 模式也是，窗口不弹出、只发 Telegram，全局仍只有一个监听，ADR-0003）；
+/// Windows、或提问窗口起不来时退回「一次提问一个进程」。
 pub async fn ask_user(request: &PopupRequest) -> Result<String> {
     #[cfg(unix)]
-    if !telegram_only_mode() {
-        match ask_question_window(request).await {
-            Ok(Some(response)) => return Ok(response),
-            Ok(None) => return Ok("用户取消了操作".to_string()),
-            Err(e) => crate::log_important!(warn, "提问窗口不可用，退回独立弹窗: {}", e),
-        }
+    match ask_question_window(request).await {
+        Ok(Some(response)) => return Ok(response),
+        Ok(None) => return Ok("用户取消了操作".to_string()),
+        Err(e) => crate::log_important!(warn, "提问窗口不可用，退回独立弹窗: {}", e),
     }
     create_tauri_popup(request)
-}
-
-/// 纯 Telegram 模式（隐藏前端弹窗）不经过提问窗口
-fn telegram_only_mode() -> bool {
-    crate::config::load_standalone_telegram_config()
-        .map(|c| c.enabled && c.hide_frontend_popup)
-        .unwrap_or(false)
 }
 
 #[cfg(unix)]

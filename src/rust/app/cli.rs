@@ -60,7 +60,11 @@ fn handle_mcp_request(request_file: &str) -> Result<()> {
     match load_standalone_telegram_config() {
         Ok(telegram_config) => {
             if telegram_config.enabled && telegram_config.hide_frontend_popup {
-                // 纯Telegram模式：不启动GUI，直接处理
+                // 纯 Telegram 模式也先交给提问窗口串行，全局只一个监听（ADR-0003）；起不来才本进程自己监听
+                #[cfg(unix)]
+                if try_forward_to_question_window(request_file) {
+                    return Ok(());
+                }
                 if let Err(e) = tokio::runtime::Runtime::new()
                     .unwrap()
                     .block_on(handle_telegram_only_mcp_request(request_file))
@@ -87,28 +91,37 @@ fn handle_mcp_request(request_file: &str) -> Result<()> {
 /// 提问窗口起不来时仍像以前一样自己弹窗。
 fn forward_to_question_window_or_popup(request_file: &str) {
     #[cfg(unix)]
-    {
-        use crate::mcp::types::PopupRequest;
-        let forwarded = std::fs::read_to_string(request_file)
-            .map_err(anyhow::Error::from)
-            .and_then(|json| Ok(serde_json::from_str::<PopupRequest>(&json)?))
-            .and_then(|request| {
-                tokio::runtime::Runtime::new()?
-                    .block_on(crate::mcp::handlers::popup::ask_question_window(&request))
-            });
-        match forwarded {
-            Ok(answer) => {
-                // None = 提问窗口在回答前退出：不输出，旧 寸止 会按「用户取消了操作」返回
-                if let Some(answer) = answer {
-                    println!("{}", answer);
-                    let _ = std::io::Write::flush(&mut std::io::stdout());
-                }
-                return;
-            }
-            Err(e) => log_important!(warn, "提问窗口不可用，改为独立弹窗: {}", e),
-        }
+    if try_forward_to_question_window(request_file) {
+        return;
     }
     run_tauri_app();
+}
+
+/// 把请求文件里的提问交给提问窗口，回答打到 stdout；返回 false 表示提问窗口不可用，由调用方兜底
+#[cfg(unix)]
+fn try_forward_to_question_window(request_file: &str) -> bool {
+    use crate::mcp::types::PopupRequest;
+    let forwarded = std::fs::read_to_string(request_file)
+        .map_err(anyhow::Error::from)
+        .and_then(|json| Ok(serde_json::from_str::<PopupRequest>(&json)?))
+        .and_then(|request| {
+            tokio::runtime::Runtime::new()?
+                .block_on(crate::mcp::handlers::popup::ask_question_window(&request))
+        });
+    match forwarded {
+        Ok(answer) => {
+            // None = 提问窗口在回答前退出：不输出，旧 寸止 会按「用户取消了操作」返回
+            if let Some(answer) = answer {
+                println!("{}", answer);
+                let _ = std::io::Write::flush(&mut std::io::stdout());
+            }
+            true
+        }
+        Err(e) => {
+            log_important!(warn, "提问窗口不可用，改为本进程处理: {}", e);
+            false
+        }
+    }
 }
 
 /// 从请求文件中记录会话信息

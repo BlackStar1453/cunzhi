@@ -27,6 +27,15 @@ pub fn is_current_card(app: &AppHandle, request_id: Option<&str>) -> bool {
     false
 }
 
+/// 纯 Telegram 模式（隐藏前端弹窗）：卡片照样排队、发 Telegram，只是窗口不自动弹出（托盘仍可打开，ADR-0003）。
+/// 每次从磁盘读：设置可能在另一个进程里改了。
+#[cfg(unix)]
+fn telegram_only_mode() -> bool {
+    crate::config::load_standalone_telegram_config()
+        .map(|c| c.enabled && c.hide_frontend_popup)
+        .unwrap_or(false)
+}
+
 /// 关闭按钮、退出快捷键在提问窗口里只收起窗口，卡片保留、agent 继续等。
 pub fn hide_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
@@ -58,7 +67,10 @@ pub fn setup_question_window(app: &AppHandle) -> tauri::Result<()> {
         let Some(window) = notify_app.get_webview_window("main") else { return };
         if len == 0 {
             let _ = window.hide();
-        } else if (grew || change.head_changed) && !window.is_visible().unwrap_or(false) {
+        } else if (grew || change.head_changed)
+            && !window.is_visible().unwrap_or(false)
+            && !telegram_only_mode()
+        {
             // 窗口收着时来了卡片才弹出；已经开着就只加计数，不抢焦点
             let _ = window.show();
             let _ = window.set_focus();

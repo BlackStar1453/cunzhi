@@ -89,6 +89,15 @@ pub async fn handle_telegram_only_mcp_request(request_file: &str) -> Result<()> 
     // 发送消息到Telegram
     let predefined_options = request.predefined_options.clone().unwrap_or_default();
 
+    // 先清积压拿基准 offset，再发卡片（ADR-0003）
+    let baseline_offset = match crate::telegram::guard::drain_pending(&core.bot).await {
+        Ok(offset) => offset,
+        Err(e) => {
+            log_important!(warn, "清理 Telegram 积压更新失败，从 0 开始: {}", e);
+            0
+        }
+    };
+
     // 发送选项消息
     core.send_options_message(&request.message, &predefined_options, request.is_markdown)
         .await?;
@@ -96,11 +105,11 @@ pub async fn handle_telegram_only_mcp_request(request_file: &str) -> Result<()> 
     // 短暂延迟确保消息顺序
     tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
 
-    // 发送操作消息（假设启用继续回复）
-    core.send_operation_message(true).await?;
+    // 发送操作消息（假设启用继续回复）；它的 ID 是文本回复的分界线
+    let operation_message_id = core.send_operation_message(true).await?;
 
     // 启动消息监听循环
-    start_telegram_mcp_listener(core, request, predefined_options).await
+    start_telegram_mcp_listener(core, request, predefined_options, Some(operation_message_id), baseline_offset).await
 }
 
 /// 启动Telegram MCP消息监听循环
@@ -108,18 +117,23 @@ async fn start_telegram_mcp_listener(
     core: TelegramCore,
     request: PopupRequest,
     predefined_options: Vec<String>,
+    operation_message_id: Option<i32>,
+    baseline_offset: i32,
 ) -> Result<()> {
-    let mut offset = 0i32;
+    // 同一 Bot 同时只许一个监听（ADR-0003）
+    let _lease = match crate::telegram::guard::ListenerLease::acquire(&std::env::temp_dir(), core.bot.token()) {
+        Ok(Some(lease)) => Some(lease),
+        Ok(None) => anyhow::bail!("另一个进程正在监听这个 Bot，本次提问不再重复监听"),
+        Err(e) => {
+            log_important!(warn, "Telegram 监听锁不可用，继续监听但无法防止重复: {}", e);
+            None
+        }
+    };
+
+    let mut offset = baseline_offset;
     let mut selected_options: HashSet<String> = HashSet::new();
     let mut user_input = String::new();
     let mut options_message_id: Option<i32> = None;
-
-    // 获取当前最新的消息ID作为基准
-    if let Ok(updates) = core.bot.get_updates().limit(10).await {
-        if let Some(update) = updates.last() {
-            offset = update.id.0 as i32 + 1;
-        }
-    }
 
     // 监听循环（简化版本，只等待发送或继续操作）
     loop {
@@ -142,6 +156,10 @@ async fn start_telegram_mcp_listener(
                         }
                         teloxide::types::UpdateKind::Message(message) => {
                             // 处理选项消息ID识别
+                            // 只认本次操作消息之后的文本（ADR-0003）
+                            if !crate::telegram::guard::text_is_for_card(message.id.0, operation_message_id) {
+                                continue;
+                            }
                             if let Err(e) = handle_message_update(
                                 &core,
                                 &message,
@@ -161,7 +179,8 @@ async fn start_telegram_mcp_listener(
                     }
                 }
             }
-            Err(_) => {
+            Err(e) => {
+                log_important!(warn, "Telegram getUpdates 失败: {}", e);
                 tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
             }
         }
