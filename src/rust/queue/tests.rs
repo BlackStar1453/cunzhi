@@ -1,5 +1,5 @@
 //! 提问窗口与提问方经真实 Unix socket 的往返。
-use super::client::{ask, ask_or_spawn, bind_host};
+use super::client::{ask, ask_or_spawn, bind_host, until_cancelled};
 use super::host::{QueueChange, QueueHost};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -233,4 +233,19 @@ async fn last_notification_always_matches_final_queue() {
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert_eq!(last.lock().unwrap().clone().unwrap(), ids(&host), "第 {round} 轮");
     }
+}
+
+/// agent 那边放弃了这次提问（Claude Code 被打断或空闲超时后发来取消通知）：
+/// 卡片必须立刻撤走，不能留在窗口里让人答一张没人接的卡。
+#[tokio::test]
+async fn cancelling_the_asker_withdraws_its_card() {
+    let f = start_host().await;
+    let ct = tokio_util::sync::CancellationToken::new();
+    let (path, request, token) = (f.path.clone(), req("a"), ct.clone());
+    let asking = tokio::spawn(async move { until_cancelled(&token, ask(&path, &request)).await });
+    wait_until(|| ids(&f.host) == ["a"]).await;
+    ct.cancel();
+    wait_until(|| ids(&f.host).is_empty()).await;
+    assert!(asking.await.unwrap().is_none());
+    assert!(!f.host.answer("a", "\"迟到\"".into()));
 }

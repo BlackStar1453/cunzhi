@@ -63,6 +63,18 @@ pub async fn ask_or_spawn(
     }
 }
 
+/// 跑 fut 直到出结果，或 ct 被取消（agent 那边放弃了这次提问）。
+/// 取消时 fut 被丢弃，它持有的 socket 连接随之关闭，提问窗口按「断开即撤卡」把卡片撤走。
+pub async fn until_cancelled<T>(
+    ct: &tokio_util::sync::CancellationToken,
+    fut: impl std::future::Future<Output = T>,
+) -> Option<T> {
+    tokio::select! {
+        result = fut => Some(result),
+        _ = ct.cancelled() => None,
+    }
+}
+
 async fn ask_on(stream: UnixStream, request: &serde_json::Value) -> io::Result<Option<String>> {
     let (read, mut write) = stream.into_split();
     write.write_all(format!("{}\n", serde_json::to_string(request)?).as_bytes()).await?;

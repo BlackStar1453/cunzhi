@@ -16,6 +16,7 @@ name = "寸止"
 path = "src/rust/bin/mcp_server.rs"
 
 [dependencies]
+tokio-util = "0.7"
 tauri = { version = "2.0", features = [
   "tray-icon",
   "image-ico",

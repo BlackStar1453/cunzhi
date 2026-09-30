@@ -171,7 +171,7 @@ impl ServerHandler for ZhiServer {
     async fn call_tool(
         &self,
         request: CallToolRequestParam,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, McpError> {
         log_debug!("收到工具调用请求: {}", request.name);
 
@@ -189,7 +189,19 @@ impl ServerHandler for ZhiServer {
                 let zhi_request: ZhiRequest = serde_json::from_value(arguments_value)
                     .map_err(|e| McpError::invalid_params(format!("参数解析失败: {}", e), None))?;
 
-                // 调用寸止工具
+                // 调用寸止工具；客户端发来取消通知（被打断、空闲超时）就放弃等待，
+                // 让提问窗口撤走卡片，免得用户答一张没人接的卡（unix 下走 until_cancelled）
+                #[cfg(unix)]
+                {
+                    match crate::queue::client::until_cancelled(&context.ct, InteractionTool::zhi(zhi_request)).await {
+                        Some(result) => result,
+                        None => {
+                            log_important!(warn, "zhi 提问被客户端取消，卡片已撤回");
+                            Err(McpError::internal_error("提问已被客户端取消".to_string(), None))
+                        }
+                    }
+                }
+                #[cfg(not(unix))]
                 InteractionTool::zhi(zhi_request).await
             }
             "ji" => {
