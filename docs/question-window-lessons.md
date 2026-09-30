@@ -49,7 +49,10 @@ ADR-0001（唯一提问窗口 + 卡片队列）落地时，经 Codex 五轮审�
 - **编译必须带 `--features tauri/custom-protocol`**：`cargo build --release --features tauri/custom-protocol`。不带时前端不会打包进程序，窗口会去连开发服务器 `localhost:5176`，结果**白屏**。`install.sh` 就是不带的写法，别用它装。
   - 核对是否打包进去：`strings target/release/等一下 | grep -o 'assets/index-[^.]*\.js'` 应与 `dist/assets/` 下的文件名一致。
   - 改了前端要先 `pnpm build`，再 cargo 编译（产物是编译时嵌入的）。
-- **安装到全局**（MCP 配置里的 `寸止` 解析到 `~/.cargo/bin`）：先备份到 `~/.cargo/bin-backup/`，再「复制成临时文件 + `mv -f`」原子替换。正在跑的旧会话不受影响，重启会话后才用上新版。旧会话的旧版 `寸止` 仍会调新版 `等一下 --mcp-request`（一次一进程路径），这条路径要保持可用。
+- **安装到全局**（MCP 配置里的 `寸止` 解析到 `~/.cargo/bin`）：先备份到 `~/.cargo/bin-backup/`，再「复制成临时文件 + `mv -f`」原子替换。正在跑的旧会话不受影响。
+  - **会话里的 `寸止` 进程在会话启动时就固定了**：升级后，旧会话仍跑旧版 `寸止`，它每次提问都调 `等一下 --mcp-request`。为此 `--mcp-request` 做了兼容垫片：先把提问转交提问窗口排队，再把回答按原格式打到 stdout，旧会话**不用重启**也进卡片队列；提问窗口起不来才自己弹窗。改 `--mcp-request` 时要保住这个转交与输出格式。
+  - 判断谁在用旧版：`lsof -p <pid> | awk '$4=="txt"'` 看 `寸止` 进程的可执行文件 inode 是否等于 `ls -i ~/.cargo/bin/寸止`。
+  - 验证旧会话路径：用 `~/.cargo/bin-backup/` 里的旧 `寸止` 发一次 MCP 调用；设 `USER=<别名>` 可换一个独立 socket，配一个 Python 假托管方就能不点窗口验完整往返。
 - **端到端**：`python3 scripts/e2e_question_window.py`（说明见脚本头部）。用 `--kill-after` 可以不点窗口就验撤卡和收起。它会在真实桌面弹卡片，用户同时在点会互相干扰。
 - **看前端报错**：release 包没有开发者工具，前端错误会被吞掉。临时用 `--features tauri/custom-protocol,tauri/devtools` 编译，并在 `setup_question_window` 里调 `open_devtools()`，看 Console。
   - 这次「前端退回设置页」就是这样定位到 `Command queue_is_host not found` 的：命令注册的字符串替换没命中，也没报错。**用脚本批量改代码时，每处替换都要断言命中。**
