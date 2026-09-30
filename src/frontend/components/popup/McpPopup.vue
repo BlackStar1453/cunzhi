@@ -115,6 +115,7 @@ watch(() => props.appConfig.reply, (newReplyConfig) => {
 
 // Telegram事件监听器
 let telegramUnlisten: (() => void) | null = null
+let unmounted = false
 
 // 监听请求变化
 watch(() => props.request, (newRequest) => {
@@ -132,11 +133,17 @@ watch(() => props.request, (newRequest) => {
 // 设置Telegram事件监听
 async function setupTelegramListener() {
   try {
-    telegramUnlisten = await listen('telegram-event', (event) => {
+    const unlisten = await listen('telegram-event', (event) => {
       console.log('🎯 [McpPopup] 收到Telegram事件:', event)
       console.log('🎯 [McpPopup] 事件payload:', event.payload)
       handleTelegramEvent(event.payload as any)
     })
+    // 换卡片时组件可能在注册完成前就被卸载：立刻注销，免得旧卡片的监听留下来
+    if (unmounted) {
+      unlisten()
+      return
+    }
+    telegramUnlisten = unlisten
     console.log('🎯 [McpPopup] Telegram事件监听器已设置')
   }
   catch (error) {
@@ -206,6 +213,7 @@ onMounted(() => {
 
 // 组件卸载时清理监听器
 onUnmounted(() => {
+  unmounted = true
   if (telegramUnlisten) {
     telegramUnlisten()
   }

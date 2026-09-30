@@ -221,6 +221,7 @@ pub async fn start_telegram_sync(
     is_markdown: bool,
     bot_name: Option<String>, // 可选的 bot 名称
     session_id: Option<String>, // 可选的 session_id
+    request_id: Option<String>, // 提问编号：提问窗口里用来确认仍是队首（ADR-0001）
     state: State<'_, AppState>,
     app_handle: AppHandle,
 ) -> Result<(), String> {
@@ -228,9 +229,11 @@ pub async fn start_telegram_sync(
     log_important!(info, "  - bot_name: {:?}", bot_name);
     log_important!(info, "  - session_id: {:?}", session_id);
 
-    // 提问窗口换卡片时先停掉上一张的监听，并领一个同步编号（ADR-0001）
-    stop_telegram_listener();
-    let generation = SYNC_GENERATION.load(std::sync::atomic::Ordering::SeqCst);
+    // 提问窗口里只同步队首卡片：迟到的旧卡片同步直接放弃，不去停掉新卡片的监听（ADR-0001）
+    if !crate::queue::window::is_current_card(&app_handle, request_id.as_deref()) {
+        return Ok(());
+    }
+    let generation = begin_telegram_sync();
 
     // 获取Telegram配置和指定的 bot
     let (enabled, bot_config, continue_reply_enabled) = {
@@ -307,9 +310,11 @@ pub async fn start_telegram_sync(
     let chat_id_clone = bot_config.chat_id.clone();
     let app_handle_clone = app_handle.clone();
 
-    // 发送期间队首又换了（编号已过期）：这张卡片不再装监听，免得回答串到别的卡片
+    // 发送期间队首又换了（编号已过期或已不是队首）：不再装监听，免得回答串到别的卡片
     let mut active = ACTIVE_LISTENER.lock().unwrap();
-    if SYNC_GENERATION.load(std::sync::atomic::Ordering::SeqCst) != generation {
+    if SYNC_GENERATION.load(std::sync::atomic::Ordering::SeqCst) != generation
+        || !crate::queue::window::is_current_card(&app_handle, request_id.as_deref())
+    {
         return Ok(());
     }
     let handle = tokio::spawn(async move {
@@ -337,6 +342,16 @@ static ACTIVE_LISTENER: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>> =
 
 /// 每次停掉监听就换一个编号；还在发送中的旧同步据此知道自己已过期
 static SYNC_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// 开始一次同步：停掉上一张的监听并领一个新编号（同一把锁内完成，并发时编号不会重复）
+fn begin_telegram_sync() -> u64 {
+    let mut active = ACTIVE_LISTENER.lock().unwrap();
+    let generation = SYNC_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    if let Some(handle) = active.take() {
+        handle.abort();
+    }
+    generation
+}
 
 /// 停掉当前卡片的 Telegram 监听（换卡片或队列清空时）
 pub fn stop_telegram_listener() {

@@ -30,10 +30,16 @@ export function startQuestionQueue(): Promise<boolean> {
     }
     if (!isHost.value)
       return false
+    let pushes = 0
     await listen<QueueCard[]>('queue-updated', (event) => {
+      pushes++
       cards.value = event.payload
     })
-    cards.value = await invoke<QueueCard[]>('queue_snapshot')
+    // 读快照期间收到过推送就丢弃快照：推送带的是完整的最新队列，快照可能更旧
+    const pushesBefore = pushes
+    const snapshot = await invoke<QueueCard[]>('queue_snapshot')
+    if (pushes === pushesBefore)
+      cards.value = snapshot
     return true
   })()
   return started

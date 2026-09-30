@@ -14,6 +14,19 @@ pub fn enter_host_mode() {
     HOST_MODE.store(true, Ordering::Relaxed);
 }
 
+/// 这次提问是不是当前队首；不是提问窗口（一次一进程）时总是 true。
+pub fn is_current_card(app: &AppHandle, request_id: Option<&str>) -> bool {
+    if !is_host_mode() {
+        return true;
+    }
+    #[cfg(unix)]
+    if let Some(host) = app.try_state::<super::host::QueueHost>() {
+        return request_id.is_some() && host.snapshot().first().map(|c| c.id.as_str()) == request_id;
+    }
+    let _ = (app, request_id);
+    false
+}
+
 /// 关闭按钮、退出快捷键在提问窗口里只收起窗口，卡片保留、agent 继续等。
 pub fn hide_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {

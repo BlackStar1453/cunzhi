@@ -100,6 +100,7 @@ export function useMcpHandler() {
           isMarkdown: request.is_markdown || false,
           botName: request.bot_name || null,
           sessionId: request.session_id || null,
+          requestId: request.id || null,
         })
         console.log('✅ Telegram同步启动成功')
         console.log('  - session_id:', request.session_id)
