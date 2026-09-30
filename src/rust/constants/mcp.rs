@@ -21,6 +21,12 @@ pub const DEFAULT_AUTO_CONTINUE_THRESHOLD: u32 = 1000;
 /// 默认继续提示词
 pub const DEFAULT_CONTINUE_PROMPT: &str = "请按照最佳实践继续";
 
+/// 「详细查看」按钮默认启用状态
+pub const DEFAULT_DETAIL_VIEW_ENABLED: bool = true;
+
+/// 「详细查看」默认提示词：点按钮时作为回答发回 agent，自描述要做什么
+pub const DEFAULT_DETAIL_PROMPT: &str = "我还没看懂这张卡片涉及的内容。请用 /show-me-html 把它做成可视化页面帮我理解——如果是改动，讲「改了什么、为什么、怎么验的」；如果是建议或问题，讲「选项各是什么、差别在哪、你推荐哪个及理由」。页面打开后，把这张卡片原样重新提问一次。";
+
 /// MCP 请求超时时间 (ms)
 pub const REQUEST_TIMEOUT_MS: u64 = 30000;
 

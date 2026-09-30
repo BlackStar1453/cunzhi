@@ -102,6 +102,10 @@ pub struct ReplyConfig {
     pub auto_continue_threshold: u32, // 字符数阈值
     #[serde(default = "default_continue_prompt")]
     pub continue_prompt: String, // 继续回复的提示词
+    #[serde(default = "default_enable_detail_view")]
+    pub enable_detail_view: bool, // 是否显示「详细查看」按钮
+    #[serde(default = "default_detail_prompt")]
+    pub detail_prompt: String, // 「详细查看」发回 agent 的提示词
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -474,6 +478,8 @@ pub fn default_reply_config() -> ReplyConfig {
         enable_continue_reply: mcp::DEFAULT_CONTINUE_REPLY_ENABLED,
         auto_continue_threshold: mcp::DEFAULT_AUTO_CONTINUE_THRESHOLD,
         continue_prompt: mcp::DEFAULT_CONTINUE_PROMPT.to_string(),
+        enable_detail_view: mcp::DEFAULT_DETAIL_VIEW_ENABLED,
+        detail_prompt: mcp::DEFAULT_DETAIL_PROMPT.to_string(),
     }
 }
 
@@ -507,6 +513,14 @@ pub fn default_auto_continue_threshold() -> u32 {
 
 pub fn default_continue_prompt() -> String {
     mcp::DEFAULT_CONTINUE_PROMPT.to_string()
+}
+
+pub fn default_enable_detail_view() -> bool {
+    mcp::DEFAULT_DETAIL_VIEW_ENABLED
+}
+
+pub fn default_detail_prompt() -> String {
+    mcp::DEFAULT_DETAIL_PROMPT.to_string()
 }
 
 pub fn default_mcp_tools() -> HashMap<String, bool> {
@@ -842,7 +856,60 @@ pub fn default_shortcuts() -> HashMap<String, ShortcutBinding> {
         scope: "popup".to_string(),
     });
 
+    // 详细查看快捷键：不回答卡片，先让 agent 把内容做成可视化页面讲明白
+    shortcuts.insert("detail".to_string(), ShortcutBinding {
+        id: "detail".to_string(),
+        name: "详细查看".to_string(),
+        description: "让 agent 用可视化页面讲明白这张卡片，再重新提问".to_string(),
+        action: "detail".to_string(),
+        key_combination: ShortcutKey {
+            key: "D".to_string(),
+            ctrl: false,
+            alt: false,
+            shift: true,
+            meta: true,
+        },
+        enabled: true,
+        scope: "popup".to_string(),
+    });
+
     shortcuts
 }
 
 
+
+#[cfg(test)]
+mod detail_view_tests {
+    use super::*;
+
+    /// 老版本 config.json 里没有「详细查看」字段：反序列化后应落到默认值（开启 + 默认文案）
+    #[test]
+    fn reply_config_without_detail_fields_uses_defaults() {
+        let json = r#"{"enable_continue_reply": false, "auto_continue_threshold": 5, "continue_prompt": "x"}"#;
+        let cfg: ReplyConfig = serde_json::from_str(json).unwrap();
+        assert!(cfg.enable_detail_view);
+        assert_eq!(cfg.detail_prompt, mcp::DEFAULT_DETAIL_PROMPT);
+        assert!(!cfg.enable_continue_reply);
+    }
+
+    /// 默认文案必须自描述：说明用 show-me-html 讲明白、讲完重问同一张卡
+    #[test]
+    fn default_detail_prompt_is_self_describing() {
+        let p = mcp::DEFAULT_DETAIL_PROMPT;
+        assert!(p.contains("/show-me-html"));
+        assert!(p.contains("重新提问"));
+    }
+
+    /// 默认快捷键表里要有「详细查看」：⌘⇧D，作用域 popup
+    #[test]
+    fn default_shortcuts_include_detail_view() {
+        let shortcuts = default_shortcuts();
+        let b = shortcuts.get("detail").expect("缺少 detail 快捷键");
+        assert_eq!(b.action, "detail");
+        assert_eq!(b.scope, "popup");
+        assert_eq!(b.key_combination.key, "D");
+        assert!(b.key_combination.meta && b.key_combination.shift);
+        assert!(!b.key_combination.ctrl && !b.key_combination.alt);
+        assert!(b.enabled);
+    }
+}
