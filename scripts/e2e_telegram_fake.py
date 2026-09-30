@@ -184,7 +184,22 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--bin-dir', default=str(pathlib.Path(__file__).resolve().parent.parent / 'target/release'))
     parser.add_argument('--work', default='/tmp/cunzhi-e2e-tg')
+    parser.add_argument('--shots', default=None, help='目录；给了就在关键时刻 screencapture 整屏并记录提问窗口是否可见')
     args = parser.parse_args()
+    shots = pathlib.Path(args.shots) if args.shots else None
+    if shots:
+        shots.mkdir(parents=True, exist_ok=True)
+
+    def snap(name):
+        if not shots:
+            return
+        time.sleep(1.5)
+        subprocess.run(['screencapture', '-x', str(shots / f'{name}.png')])
+        vis = subprocess.run(['osascript', '-e',
+                              'tell application "System Events" to if exists process "等一下" then get (count of windows of process "等一下") else return -1'],
+                             capture_output=True, text=True).stdout.strip()
+        (shots / 'windows.log').open('a').write(f'{name}: 等一下 可见窗口数={vis}\n')
+        print(f'   📸 {name}.png  等一下 可见窗口数={vis}')
     bin_dir = pathlib.Path(os.path.expanduser(args.bin_dir))
     work = pathlib.Path(args.work)
     if work.exists():
@@ -239,7 +254,10 @@ def main():
         FakeTelegram.fail_get_updates = True
         wait_for(lambda: 'getUpdates 失败' in log_path.read_text(errors='ignore'), 20, '提问窗口日志出现 getUpdates 失败')
         print('✅ 4 409 被记进日志（同一处会 emit telegram-status 给卡片）')
+        snap('4a-409-yellow-bar')
         FakeTelegram.fail_get_updates = False
+        time.sleep(6)  # 下一次 getUpdates 成功后应发 ok 清掉黄条
+        snap('4b-recovered-no-bar')
         op_id = FakeTelegram.next_message_id - 1
         push_update(16, op_id + 60, 'after 409')  # 空内容的「发送」会被卡片拒绝，先给一句文本
         push_update(17, op_id + 61, '↗️发送')
@@ -255,6 +273,7 @@ def main():
         wait_for(lambda: sum(1 for m, _ in calls() if m == 'sendmessage') >= n_send + 2, 25, '纯 Telegram 模式卡片发出')
         procs = subprocess.run(['pgrep', '-fl', '等一下'], capture_output=True, text=True).stdout
         assert procs.count('--mcp-request') == 0, f'纯 Telegram 模式起了独立进程: {procs}'
+        snap('5-hidden-mode-no-window')
         op_id = FakeTelegram.next_message_id - 1
         push_update(18, op_id + 70, 'from phone')
         push_update(19, op_id + 71, '↗️发送')
