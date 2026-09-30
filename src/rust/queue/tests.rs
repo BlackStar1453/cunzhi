@@ -1,0 +1,175 @@
+//! 提问窗口与提问方经真实 Unix socket 的往返。
+use super::client::{ask, ask_or_spawn, bind_host};
+use super::host::{QueueChange, QueueHost};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+fn req(id: &str) -> serde_json::Value {
+    serde_json::json!({ "id": id, "message": format!("问题 {id}") })
+}
+
+struct Fixture {
+    _dir: tempfile::TempDir,
+    path: PathBuf,
+    host: QueueHost,
+    changes: Arc<Mutex<Vec<QueueChange>>>,
+}
+
+async fn start_host() -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("q.sock");
+    let changes: Arc<Mutex<Vec<QueueChange>>> = Arc::default();
+    let sink = changes.clone();
+    let host = QueueHost::new(move |c| sink.lock().unwrap().push(c));
+    let listener = bind_host(&path).await.unwrap().expect("应当成为托管方");
+    let serving = host.clone();
+    tokio::spawn(async move { serving.serve(listener).await });
+    Fixture { _dir: dir, path, host, changes }
+}
+
+async fn wait_until(mut ok: impl FnMut() -> bool) {
+    for _ in 0..200 {
+        if ok() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("等待超时");
+}
+
+fn ids(host: &QueueHost) -> Vec<String> {
+    host.snapshot().into_iter().map(|c| c.id).collect()
+}
+
+fn spawn_ask(path: &Path, id: &str) -> tokio::task::JoinHandle<std::io::Result<Option<String>>> {
+    let path = path.to_path_buf();
+    let request = req(id);
+    tokio::spawn(async move { ask(&path, &request).await })
+}
+
+#[tokio::test]
+async fn answer_goes_back_to_the_asker() {
+    let f = start_host().await;
+    let asking = spawn_ask(&f.path, "a");
+    wait_until(|| ids(&f.host) == ["a"]).await;
+    assert_eq!(f.host.snapshot()[0].request["message"], "问题 a");
+
+    assert!(f.host.answer("a", "\"好\"".into()));
+    assert_eq!(asking.await.unwrap().unwrap(), Some("\"好\"".to_string()));
+    assert!(f.host.snapshot().is_empty());
+}
+
+#[tokio::test]
+async fn several_askers_share_one_queue_and_get_their_own_answers() {
+    let f = start_host().await;
+    let a = spawn_ask(&f.path, "a");
+    wait_until(|| ids(&f.host) == ["a"]).await;
+    let b = spawn_ask(&f.path, "b");
+    wait_until(|| ids(&f.host) == ["a", "b"]).await;
+
+    assert!(f.host.answer("b", "\"给 b\"".into()));
+    assert!(f.host.answer("a", "\"给 a\"".into()));
+    assert_eq!(a.await.unwrap().unwrap(), Some("\"给 a\"".to_string()));
+    assert_eq!(b.await.unwrap().unwrap(), Some("\"给 b\"".to_string()));
+}
+
+#[tokio::test]
+async fn head_change_is_reported_only_when_head_changes() {
+    let f = start_host().await;
+    let _a = spawn_ask(&f.path, "a");
+    wait_until(|| ids(&f.host) == ["a"]).await;
+    let _b = spawn_ask(&f.path, "b");
+    wait_until(|| ids(&f.host) == ["a", "b"]).await;
+    f.host.answer("a", "\"x\"".into());
+
+    let flags: Vec<bool> = f.changes.lock().unwrap().iter().map(|c| c.head_changed).collect();
+    // a 到达成为队首 / b 排在后面不换队首 / 答完 a 换成 b
+    assert_eq!(flags, [true, false, true]);
+}
+
+#[tokio::test]
+async fn asker_that_goes_away_has_its_card_removed() {
+    let f = start_host().await;
+    let _a = spawn_ask(&f.path, "a");
+    let b = spawn_ask(&f.path, "b");
+    wait_until(|| f.host.snapshot().len() == 2).await;
+    b.abort();
+    wait_until(|| f.host.snapshot().len() == 1).await;
+    assert_eq!(ids(&f.host), ["a"]);
+    assert!(!f.host.answer("b", "\"迟到\"".into()));
+}
+
+#[tokio::test]
+async fn later_moves_card_to_the_back() {
+    let f = start_host().await;
+    let _a = spawn_ask(&f.path, "a");
+    wait_until(|| ids(&f.host) == ["a"]).await;
+    let _b = spawn_ask(&f.path, "b");
+    wait_until(|| ids(&f.host) == ["a", "b"]).await;
+    assert!(f.host.later("a"));
+    assert_eq!(ids(&f.host), ["b", "a"]);
+    assert!(f.changes.lock().unwrap().last().unwrap().head_changed);
+}
+
+#[tokio::test]
+async fn closing_the_window_releases_waiting_askers() {
+    let f = start_host().await;
+    let a = spawn_ask(&f.path, "a");
+    wait_until(|| ids(&f.host) == ["a"]).await;
+    f.host.close_all();
+    assert_eq!(a.await.unwrap().unwrap(), None);
+}
+
+#[tokio::test]
+async fn second_host_backs_off_while_first_is_alive() {
+    let f = start_host().await;
+    assert!(bind_host(&f.path).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn stale_socket_file_is_taken_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("q.sock");
+    let first = bind_host(&path).await.unwrap().unwrap();
+    drop(first); // 进程崩溃后文件还在
+    assert!(path.exists());
+    assert!(bind_host(&path).await.unwrap().is_some());
+}
+
+#[tokio::test]
+async fn asking_with_no_window_spawns_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("q.sock");
+    let spawned: Arc<Mutex<Option<QueueHost>>> = Arc::default();
+    let slot = spawned.clone();
+    let spawn_path = path.clone();
+    let spawn = move || {
+        // 模拟拉起提问窗口进程：稍后才开始监听
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let host = QueueHost::new(|_| {});
+            let listener = bind_host(&spawn_path).await.unwrap().unwrap();
+            *slot.lock().unwrap() = Some(host.clone());
+            host.serve(listener).await;
+        });
+        Ok(())
+    };
+    let request = req("a");
+    let asking_path = path.clone();
+    let asking = tokio::spawn(async move {
+        ask_or_spawn(&asking_path, &request, spawn, Duration::from_secs(3)).await
+    });
+    wait_until(|| spawned.lock().unwrap().as_ref().map_or(false, |h| h.snapshot().len() == 1)).await;
+    let host = spawned.lock().unwrap().clone().unwrap();
+    host.answer("a", "\"ok\"".into());
+    assert_eq!(asking.await.unwrap().unwrap(), Some("\"ok\"".to_string()));
+}
+
+#[tokio::test]
+async fn asking_fails_when_window_never_comes_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("q.sock");
+    let result = ask_or_spawn(&path, &req("a"), || Ok(()), Duration::from_millis(300)).await;
+    assert!(result.is_err());
+}

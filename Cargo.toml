@@ -31,7 +31,9 @@ tokio = { version = "1.0", features = [
   "fs", # 文件操作需要
   "process", # Command::new() 需要
   "sync", # oneshot channel 需要
-  "time" # sleep() 需要
+  "time", # sleep() 需要
+  "net", # 提问窗口 Unix socket 需要
+  "io-util" # socket 按行读写需要
 ] }
 anyhow = "1.0"
 thiserror = "1.0"
