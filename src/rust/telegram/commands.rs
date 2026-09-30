@@ -1,7 +1,7 @@
 use crate::config::{save_config, AppState, TelegramConfig, TelegramBotConfig, PendingSession};
 use crate::constants::telegram as telegram_constants;
 use crate::telegram::{
-    handle_callback_query, handle_text_message, TelegramCore,
+    guard, handle_callback_query, handle_text_message, TelegramCore,
 };
 use crate::log_important;
 use std::collections::HashMap;
@@ -298,6 +298,16 @@ pub async fn start_telegram_sync(
         api_url_option
     ).map_err(|e| format!("创建Telegram核心失败: {}", e))?;
 
+    // 先把 Telegram 那边积压的更新作废、拿到基准 offset，再发卡片（ADR-0003）：
+    // 卡片发出后的每一条回复都在基准之后，不会被跳过；之前积压的旧消息也不会当成本卡片的输入
+    let baseline_offset = match guard::drain_pending(&core.bot).await {
+        Ok(offset) => offset,
+        Err(e) => {
+            log_important!(warn, "清理 Telegram 积压更新失败，从 0 开始: {}", e);
+            0
+        }
+    };
+
     // 发送选项消息
     let own_message_id = core
         .send_options_message_with_id(&message, &predefined_options, is_markdown)
@@ -307,14 +317,13 @@ pub async fn start_telegram_sync(
     // 短暂延迟确保消息顺序
     tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
 
-    // 发送操作消息
-    core.send_operation_message(continue_reply_enabled)
+    // 发送操作消息；它的 ID 是文本回复的分界线，之前的文本不算本卡片的
+    let operation_message_id = core
+        .send_operation_message(continue_reply_enabled)
         .await
         .map_err(|e| format!("发送操作消息失败: {}", e))?;
 
     // 启动消息监听（根据是否有预定义选项选择监听模式）
-    let bot_token_clone = bot_config.bot_token.clone();
-    let chat_id_clone = bot_config.chat_id.clone();
     let app_handle_clone = app_handle.clone();
 
     // 发送期间队首又换了（编号已过期或已不是队首）：不再装监听，免得回答串到别的卡片
@@ -328,11 +337,12 @@ pub async fn start_telegram_sync(
     let handle = tokio::spawn(async move {
         // 使用统一的监听器，传递选项参数
         match start_telegram_listener(
-            bot_token_clone,
-            chat_id_clone,
+            core,
             app_handle_clone,
             predefined_options,
             own_message_id,
+            Some(operation_message_id),
+            baseline_offset,
             listener_request_id,
         )
         .await
@@ -394,42 +404,42 @@ fn emit_card_event(app: &AppHandle, request_id: &Option<String>, event: &crate::
     let _ = app.emit("telegram-event", payload);
 }
 
-/// 启动Telegram消息监听（统一版本，支持有选项和无选项模式）
+/// 监听状态带上卡片编号通知前端（ADR-0003）：轮询出错、被别的进程占用都不再静默
+fn emit_card_status(app: &AppHandle, request_id: &Option<String>, state: &str, detail: &str) {
+    let _ = app.emit(
+        "telegram-status",
+        serde_json::json!({ "request_id": request_id, "state": state, "detail": detail }),
+    );
+}
+
+/// 启动Telegram消息监听（统一版本，支持有选项和无选项模式）。
+/// `core` 就是发卡片用的那个（同一 Bot、同一 API 地址）；`baseline_offset` 由发卡片前清积压得到（ADR-0003）
 async fn start_telegram_listener(
-    bot_token: String,
-    chat_id: String,
+    core: TelegramCore,
     app_handle: AppHandle,
     predefined_options_list: Vec<String>,
     own_message_id: Option<i32>,
+    operation_message_id: Option<i32>,
+    baseline_offset: i32,
     request_id: Option<String>,
 ) -> Result<(), String> {
-    // 从AppHandle获取应用状态来读取API URL配置
-    let api_url = match app_handle.try_state::<AppState>() {
-        Some(state) => {
-            let config = state
-                .config
-                .lock()
-                .map_err(|e| format!("获取配置失败: {}", e))?;
-
-            // 尝试从默认 bot 获取 API URL
-            if let Some(default_bot) = config.telegram_config.get_default_bot() {
-                let api_url = default_bot.api_base_url.clone();
-                if api_url == telegram_constants::API_BASE_URL {
-                    None
-                } else {
-                    Some(api_url)
-                }
-            } else {
-                None
-            }
+    // 同一 Bot 同时只许一个监听：拿不到锁说明别的进程（独立弹窗、纯 Telegram 模式）正在监听
+    let _lease = match guard::ListenerLease::acquire(&std::env::temp_dir(), core.bot.token()) {
+        Ok(Some(lease)) => Some(lease),
+        Ok(None) => {
+            let detail = "另一个进程正在监听这个 Bot，本卡片不再重复监听";
+            log_important!(warn, "Telegram 监听未启动：{}", detail);
+            emit_card_status(&app_handle, &request_id, "conflict", detail);
+            return Err(detail.to_string());
         }
-        None => None, // 如果无法获取状态，使用默认API
+        Err(e) => {
+            log_important!(warn, "Telegram 监听锁不可用，继续监听但无法防止重复: {}", e);
+            None
+        }
     };
 
-    let core = TelegramCore::new_with_api_url(bot_token, chat_id, api_url)
-        .map_err(|e| format!("创建Telegram核心失败: {}", e))?;
-
-    let mut offset = 0i32;
+    let mut offset = baseline_offset;
+    let mut degraded = false;
 
     // 用于跟踪选项状态和消息ID
     let mut selected_options: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -438,17 +448,14 @@ async fn start_telegram_listener(
     let predefined_options = predefined_options_list;
     let has_options = !predefined_options.is_empty(); // 是否有预定义选项
 
-    // 获取当前最新的消息ID作为基准
-    if let Ok(updates) = core.bot.get_updates().limit(10).await {
-        if let Some(update) = updates.last() {
-            offset = update.id.0 as i32 + 1;
-        }
-    }
-
     // 监听循环
     loop {
         match core.bot.get_updates().offset(offset).timeout(10).await {
             Ok(updates) => {
+                if degraded {
+                    degraded = false;
+                    emit_card_status(&app_handle, &request_id, "ok", "");
+                }
                 for update in updates {
                     offset = update.id.0 as i32 + 1;
 
@@ -532,13 +539,11 @@ async fn start_telegram_listener(
                                 }
                             }
 
-                            if let Ok(Some(event)) = handle_text_message(
-                                &message,
-                                core.chat_id,
-                                None, // 简化版本不过滤消息ID
-                            )
-                            .await
-                            {
+                            // 只认本卡片操作消息之后的文本：换卡瞬间打的字、更早的旧消息不作数（ADR-0003）
+                            if !guard::text_is_for_card(message.id.0, operation_message_id) {
+                                continue;
+                            }
+                            if let Ok(Some(event)) = handle_text_message(&message, core.chat_id, None).await {
                                 // 处理发送和继续按钮，发送反馈消息
                                 match &event {
                                     crate::telegram::TelegramEvent::SendPressed => {
@@ -584,7 +589,14 @@ async fn start_telegram_listener(
                     }
                 }
             }
-            Err(_) => {
+            Err(e) => {
+                // 409 Conflict（别的进程在轮询同一 Bot）、网络断开等都在这里：记日志并告诉卡片，不再静默
+                let detail = e.to_string();
+                log_important!(warn, "Telegram getUpdates 失败: {}", detail);
+                if !degraded {
+                    degraded = true;
+                    emit_card_status(&app_handle, &request_id, "error", &detail);
+                }
                 tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
             }
         }
