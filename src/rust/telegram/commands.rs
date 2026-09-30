@@ -228,6 +228,10 @@ pub async fn start_telegram_sync(
     log_important!(info, "  - bot_name: {:?}", bot_name);
     log_important!(info, "  - session_id: {:?}", session_id);
 
+    // 提问窗口换卡片时先停掉上一张的监听，并领一个同步编号（ADR-0001）
+    stop_telegram_listener();
+    let generation = SYNC_GENERATION.load(std::sync::atomic::Ordering::SeqCst);
+
     // 获取Telegram配置和指定的 bot
     let (enabled, bot_config, continue_reply_enabled) = {
         let config = state
@@ -303,8 +307,11 @@ pub async fn start_telegram_sync(
     let chat_id_clone = bot_config.chat_id.clone();
     let app_handle_clone = app_handle.clone();
 
-    // 提问窗口里同步只跟当前队首卡片：先停掉上一张的监听（ADR-0001）
-    stop_telegram_listener();
+    // 发送期间队首又换了（编号已过期）：这张卡片不再装监听，免得回答串到别的卡片
+    let mut active = ACTIVE_LISTENER.lock().unwrap();
+    if SYNC_GENERATION.load(std::sync::atomic::Ordering::SeqCst) != generation {
+        return Ok(());
+    }
     let handle = tokio::spawn(async move {
         // 使用统一的监听器，传递选项参数
         match start_telegram_listener(
@@ -319,7 +326,7 @@ pub async fn start_telegram_sync(
             Err(e) => log_important!(warn, "Telegram消息监听出错: {}", e),
         }
     });
-    *ACTIVE_LISTENER.lock().unwrap() = Some(handle);
+    *active = Some(handle);
 
     Ok(())
 }
@@ -328,9 +335,14 @@ pub async fn start_telegram_sync(
 static ACTIVE_LISTENER: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>> =
     std::sync::Mutex::new(None);
 
+/// 每次停掉监听就换一个编号；还在发送中的旧同步据此知道自己已过期
+static SYNC_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// 停掉当前卡片的 Telegram 监听（换卡片或队列清空时）
 pub fn stop_telegram_listener() {
-    if let Some(handle) = ACTIVE_LISTENER.lock().unwrap().take() {
+    let mut active = ACTIVE_LISTENER.lock().unwrap();
+    SYNC_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    if let Some(handle) = active.take() {
         handle.abort();
     }
 }

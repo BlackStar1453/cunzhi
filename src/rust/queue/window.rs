@@ -35,11 +35,14 @@ pub fn setup_question_window(app: &AppHandle) -> tauri::Result<()> {
     let host = QueueHost::new(move |change: QueueChange| {
         let len = change.cards.len();
         let grew = len > last_len.swap(len, Ordering::Relaxed);
+        if change.head_changed {
+            // 队首一换立刻停掉上一张的 Telegram 监听，不等前端开始新卡片的同步
+            crate::telegram::commands::stop_telegram_listener();
+        }
         let _ = notify_app.emit("queue-updated", &change.cards);
         update_tray(&notify_app, len);
         let Some(window) = notify_app.get_webview_window("main") else { return };
         if len == 0 {
-            crate::telegram::commands::stop_telegram_listener();
             let _ = window.hide();
         } else if (grew || change.head_changed) && !window.is_visible().unwrap_or(false) {
             // 窗口收着时来了卡片才弹出；已经开着就只加计数，不抢焦点
@@ -89,11 +92,15 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             }
         }
         "quit" => {
-            if let Some(host) = app.try_state::<super::host::QueueHost>() {
-                host.close_all();
-            }
-            let _ = std::fs::remove_file(super::client::socket_path());
-            app.exit(0);
+            // 不在主线程上动队列：通知里的窗口操作要主线程执行，会互等
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Some(host) = app.try_state::<super::host::QueueHost>() {
+                    host.close_all();
+                }
+                let _ = std::fs::remove_file(super::client::socket_path());
+                app.exit(0);
+            });
         }
         _ => {}
     })
@@ -118,8 +125,11 @@ pub fn queue_is_host() -> bool {
     is_host_mode()
 }
 
+// 以下命令都是 async：Tauri 把它们放到异步运行时，不占主线程，
+// 避免和队列通知里的窗口操作（需要主线程）互相等待。
+
 #[tauri::command]
-pub fn queue_snapshot(app: AppHandle) -> Vec<super::Card> {
+pub async fn queue_snapshot(app: AppHandle) -> Vec<super::Card> {
     #[cfg(unix)]
     if let Some(host) = app.try_state::<super::host::QueueHost>() {
         return host.snapshot();
@@ -130,7 +140,7 @@ pub fn queue_snapshot(app: AppHandle) -> Vec<super::Card> {
 
 /// 回答队首（或任一）卡片；response 与原来写到 stdout 的内容相同。
 #[tauri::command]
-pub fn queue_answer(app: AppHandle, id: String, response: serde_json::Value) -> Result<bool, String> {
+pub async fn queue_answer(app: AppHandle, id: String, response: serde_json::Value) -> Result<bool, String> {
     let text = serde_json::to_string(&response).map_err(|e| format!("序列化响应失败: {}", e))?;
     #[cfg(unix)]
     if let Some(host) = app.try_state::<super::host::QueueHost>() {
@@ -141,7 +151,7 @@ pub fn queue_answer(app: AppHandle, id: String, response: serde_json::Value) -> 
 }
 
 #[tauri::command]
-pub fn queue_later(app: AppHandle, id: String) -> bool {
+pub async fn queue_later(app: AppHandle, id: String) -> bool {
     #[cfg(unix)]
     if let Some(host) = app.try_state::<super::host::QueueHost>() {
         return host.later(&id);

@@ -198,3 +198,39 @@ fn only_one_of_many_simultaneous_hosts_wins() {
     let winners = handles.into_iter().map(|h| h.join().unwrap()).filter(|w| *w).count();
     assert_eq!(winners, 1);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn last_notification_always_matches_final_queue() {
+    for round in 0..20 {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("q.sock");
+        let last: Arc<Mutex<Option<Vec<String>>>> = Arc::default();
+        let sink = last.clone();
+        let counter = Arc::new(std::sync::atomic::AtomicUsize::new(round));
+        let host = QueueHost::new(move |c: QueueChange| {
+            // 通知回调快慢不一，放大乱序
+            let n = counter.fetch_add(7, std::sync::atomic::Ordering::Relaxed);
+            std::thread::sleep(Duration::from_millis((n % 5) as u64));
+            *sink.lock().unwrap() = Some(c.cards.into_iter().map(|c| c.id).collect());
+        });
+        let binding = bind_host(&path).await.unwrap().unwrap();
+        let serving = host.clone();
+        tokio::spawn(async move { serving.serve(binding).await });
+
+        let askers: Vec<_> = (0..6).map(|i| spawn_ask(&path, &format!("q{i}"))).collect();
+        wait_until(|| host.snapshot().len() == 6).await;
+        let answering: Vec<_> = (0..4)
+            .map(|i| {
+                let host = host.clone();
+                tokio::task::spawn_blocking(move || host.answer(&format!("q{i}"), "\"ok\"".into()))
+            })
+            .collect();
+        askers[5].abort();
+        for a in answering {
+            a.await.unwrap();
+        }
+        wait_until(|| host.snapshot().len() == 1).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(last.lock().unwrap().clone().unwrap(), ids(&host), "第 {round} 轮");
+    }
+}

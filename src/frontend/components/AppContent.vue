@@ -138,8 +138,10 @@ onUnmounted(() => {
       </div>
 
       <!-- 弹窗内容 -->
+      <!-- 按提问编号重建：换卡片时输入框、选项、图片都从空白开始（ADR-0001） -->
       <McpPopup
         v-else
+        :key="props.mcpRequest?.id"
         :request="props.mcpRequest"
         :app-config="props.appConfig"
         @response="$emit('mcpResponse', $event)"

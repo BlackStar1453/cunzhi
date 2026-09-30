@@ -26,11 +26,13 @@ struct Inner {
 pub struct QueueHost {
     inner: Arc<Mutex<Inner>>,
     notify: Notify,
+    /// 通知串行发出，并记住上次通知的队首；每次都读最新队列，晚到的通知也不会带旧状态
+    notified_head: Arc<Mutex<Option<String>>>,
 }
 
 impl QueueHost {
     pub fn new(notify: impl Fn(QueueChange) + Send + Sync + 'static) -> Self {
-        Self { inner: Arc::default(), notify: Arc::new(notify) }
+        Self { inner: Arc::default(), notify: Arc::new(notify), notified_head: Arc::default() }
     }
 
     /// 持续接收提问，直到 listener 出错。
@@ -77,17 +79,21 @@ impl QueueHost {
         }
     }
 
-    /// 在锁内改队列，锁外通知界面。
+    /// 在锁内改队列，再通知界面。
     fn mutate<T>(&self, change: impl FnOnce(&mut Inner) -> T) -> T {
-        let (result, update) = {
-            let mut inner = self.inner.lock().unwrap();
-            let head_before = inner.queue.head().map(|c| c.id.clone());
-            let result = change(&mut inner);
-            let head_after = inner.queue.head().map(|c| c.id.clone());
-            (result, QueueChange { cards: inner.queue.snapshot(), head_changed: head_before != head_after })
-        };
-        (self.notify)(update);
+        let result = change(&mut self.inner.lock().unwrap());
+        self.notify_latest();
         result
+    }
+
+    /// 通知时重新读队列：不论多个改动的通知谁先谁后，界面最后看到的都是最新队列。
+    fn notify_latest(&self) {
+        let mut notified_head = self.notified_head.lock().unwrap();
+        let cards = self.snapshot();
+        let head = cards.first().map(|c| c.id.clone());
+        let head_changed = *notified_head != head;
+        *notified_head = head;
+        (self.notify)(QueueChange { cards, head_changed });
     }
 
     pub fn snapshot(&self) -> Vec<Card> {

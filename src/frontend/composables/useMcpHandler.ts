@@ -76,6 +76,13 @@ export function useMcpHandler() {
       console.log('🔕 跳过前端弹窗显示，仅使用Telegram交互')
     }
 
+    await announceRequest(request)
+  }
+
+  /**
+   * 提示音 + Telegram 同步
+   */
+  async function announceRequest(request: any) {
     // 播放音频通知（无论是否显示弹窗都播放）
     try {
       await invoke('play_notification_sound')
@@ -117,7 +124,10 @@ export function useMcpHandler() {
           showMcpPopup.value = false
         }
         else if (card.id !== previous?.id) {
-          showMcpDialog(card.request)
+          // 同步换上队首，不经过异步读取配置：旧卡片迟到的异步结果不会把界面盖回去
+          mcpRequest.value = card.request as any
+          showMcpPopup.value = true
+          announceRequest(card.request)
         }
       }, { immediate: true })
       // 队列空时从托盘打开看到的是设置页，它需要工具配置
