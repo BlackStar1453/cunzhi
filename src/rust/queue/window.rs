@@ -50,7 +50,8 @@ pub fn setup_question_window(app: &AppHandle) -> tauri::Result<()> {
         let grew = len > last_len.swap(len, Ordering::Relaxed);
         if change.head_changed {
             // 队首一换立刻停掉上一张的 Telegram 监听，不等前端开始新卡片的同步
-            crate::telegram::commands::stop_telegram_listener();
+            let head = change.cards.first().map(|c| c.id.as_str());
+            crate::telegram::commands::stop_telegram_listener_unless(head);
         }
         let _ = notify_app.emit("queue-updated", &change.cards);
         update_tray(&notify_app, len);

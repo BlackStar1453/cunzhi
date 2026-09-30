@@ -93,6 +93,9 @@ const inputStatusText = computed(() => {
 // 加载继续回复配置
 async function loadReplyConfig() {
   try {
+    // 提问窗口常驻：先从磁盘重读配置，设置进程里改过的继续提示词立即生效
+    if (isHost.value)
+      await invoke('reload_config').catch(() => {})
     const config = await invoke('get_reply_config')
     if (config) {
       const replyConfig = config as any
@@ -153,6 +156,9 @@ async function setupTelegramListener() {
 
 // 处理Telegram事件
 function handleTelegramEvent(event: any) {
+  // 只处理属于本张卡片的事件：换卡片前在途的旧事件不作数（ADR-0001）
+  if (event.request_id && event.request_id !== props.request?.id)
+    return
   console.log('🎯 [McpPopup] 开始处理事件:', event.type)
 
   switch (event.type) {

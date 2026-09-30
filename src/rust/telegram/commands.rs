@@ -318,12 +318,13 @@ pub async fn start_telegram_sync(
     let app_handle_clone = app_handle.clone();
 
     // 发送期间队首又换了（编号已过期或已不是队首）：不再装监听，免得回答串到别的卡片
-    let mut active = ACTIVE_LISTENER.lock().unwrap();
-    if SYNC_GENERATION.load(std::sync::atomic::Ordering::SeqCst) != generation
+    let mut active = ACTIVE_SYNC.lock().unwrap();
+    if active.generation != generation
         || !crate::queue::window::is_current_card(&app_handle, request_id.as_deref())
     {
         return Ok(());
     }
+    let listener_request_id = request_id.clone();
     let handle = tokio::spawn(async move {
         // 使用统一的监听器，传递选项参数
         match start_telegram_listener(
@@ -332,6 +333,7 @@ pub async fn start_telegram_sync(
             app_handle_clone,
             predefined_options,
             own_message_id,
+            listener_request_id,
         )
         .await
         {
@@ -339,39 +341,57 @@ pub async fn start_telegram_sync(
             Err(e) => log_important!(warn, "Telegram消息监听出错: {}", e),
         }
     });
-    *active = Some(handle);
+    active.handle = Some(handle);
 
     Ok(())
 }
 
-/// 正在跟随的那张卡片的 Telegram 监听
-static ACTIVE_LISTENER: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>> =
-    std::sync::Mutex::new(None);
+/// 当前这次 Telegram 同步属于哪张卡片（ADR-0001）：
+/// generation 每开始或停掉一次就加一，还在发送中的旧同步据此知道自己已过期
+struct ActiveSync {
+    generation: u64,
+    request_id: Option<String>,
+    handle: Option<tokio::task::JoinHandle<()>>,
+}
 
-/// 每次停掉监听就换一个编号；还在发送中的旧同步据此知道自己已过期
-static SYNC_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static ACTIVE_SYNC: std::sync::Mutex<ActiveSync> =
+    std::sync::Mutex::new(ActiveSync { generation: 0, request_id: None, handle: None });
 
-/// 开始一次同步：确认仍是队首、停掉上一张的监听、领新编号，三步在同一把锁内完成；
+/// 开始一次同步：确认仍是队首、停掉上一张的监听、领新编号，都在同一把锁内完成；
 /// 已不是队首时返回 None，不碰别的卡片的监听
 fn begin_telegram_sync(app: &AppHandle, request_id: Option<&str>) -> Option<u64> {
-    let mut active = ACTIVE_LISTENER.lock().unwrap();
+    let mut active = ACTIVE_SYNC.lock().unwrap();
     if !crate::queue::window::is_current_card(app, request_id) {
         return None;
     }
-    let generation = SYNC_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-    if let Some(handle) = active.take() {
+    if let Some(handle) = active.handle.take() {
         handle.abort();
     }
-    Some(generation)
+    active.generation += 1;
+    active.request_id = request_id.map(str::to_string);
+    Some(active.generation)
 }
 
-/// 停掉当前卡片的 Telegram 监听（换卡片或队列清空时）
-pub fn stop_telegram_listener() {
-    let mut active = ACTIVE_LISTENER.lock().unwrap();
-    SYNC_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    if let Some(handle) = active.take() {
+/// 队首变了：同步若属于别的卡片就停掉；属于新队首（它刚刚开始）则保留
+pub fn stop_telegram_listener_unless(head: Option<&str>) {
+    let mut active = ACTIVE_SYNC.lock().unwrap();
+    if head.is_some() && active.request_id.as_deref() == head {
+        return;
+    }
+    if let Some(handle) = active.handle.take() {
         handle.abort();
     }
+    active.generation += 1;
+    active.request_id = None;
+}
+
+/// 事件带上所属卡片的编号，前端只处理属于当前卡片的事件（abort 拦不住已在途的事件）
+fn emit_card_event(app: &AppHandle, request_id: &Option<String>, event: &crate::telegram::TelegramEvent) {
+    let mut payload = serde_json::to_value(event).unwrap_or_default();
+    if let Some(map) = payload.as_object_mut() {
+        map.insert("request_id".into(), serde_json::json!(request_id));
+    }
+    let _ = app.emit("telegram-event", payload);
 }
 
 /// 启动Telegram消息监听（统一版本，支持有选项和无选项模式）
@@ -381,6 +401,7 @@ async fn start_telegram_listener(
     app_handle: AppHandle,
     predefined_options_list: Vec<String>,
     own_message_id: Option<i32>,
+    request_id: Option<String>,
 ) -> Result<(), String> {
     // 从AppHandle获取应用状态来读取API URL配置
     let api_url = match app_handle.try_state::<AppState>() {
@@ -467,7 +488,7 @@ async fn start_telegram_listener(
                                         selected,
                                     };
 
-                                    let _ = app_handle.emit("telegram-event", &event);
+                                    emit_card_event(&app_handle, &request_id, &event);
 
                                     // 更新按钮状态
                                     if let Some(msg_id) = options_message_id {
@@ -554,7 +575,7 @@ async fn start_telegram_listener(
                                     }
                                 }
 
-                                let _ = app_handle.emit("telegram-event", &event);
+                                emit_card_event(&app_handle, &request_id, &event);
                             }
                         }
                         _ => {
