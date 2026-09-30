@@ -69,8 +69,8 @@ fn handle_mcp_request(request_file: &str) -> Result<()> {
                     std::process::exit(1);
                 }
             } else {
-                // 正常模式：启动GUI处理弹窗
-                run_tauri_app();
+                // 正常模式：先交给提问窗口排队，起不来再自己弹窗
+                forward_to_question_window_or_popup(request_file);
             }
         }
         Err(e) => {
@@ -80,6 +80,35 @@ fn handle_mcp_request(request_file: &str) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// 旧版 寸止（升级前启动、还没重启的会话）每次提问都调 `等一下 --mcp-request`：
+/// 这里把提问转交给唯一的提问窗口排队，回答按原格式打到 stdout，旧会话不用重启就进卡片队列（ADR-0001）。
+/// 提问窗口起不来时仍像以前一样自己弹窗。
+fn forward_to_question_window_or_popup(request_file: &str) {
+    #[cfg(unix)]
+    {
+        use crate::mcp::types::PopupRequest;
+        let forwarded = std::fs::read_to_string(request_file)
+            .map_err(anyhow::Error::from)
+            .and_then(|json| Ok(serde_json::from_str::<PopupRequest>(&json)?))
+            .and_then(|request| {
+                tokio::runtime::Runtime::new()?
+                    .block_on(crate::mcp::handlers::popup::ask_question_window(&request))
+            });
+        match forwarded {
+            Ok(answer) => {
+                // None = 提问窗口在回答前退出：不输出，旧 寸止 会按「用户取消了操作」返回
+                if let Some(answer) = answer {
+                    println!("{}", answer);
+                    let _ = std::io::Write::flush(&mut std::io::stdout());
+                }
+                return;
+            }
+            Err(e) => log_important!(warn, "提问窗口不可用，改为独立弹窗: {}", e),
+        }
+    }
+    run_tauri_app();
 }
 
 /// 从请求文件中记录会话信息

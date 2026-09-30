@@ -27,7 +27,7 @@ fn telegram_only_mode() -> bool {
 }
 
 #[cfg(unix)]
-async fn ask_question_window(request: &PopupRequest) -> Result<Option<String>> {
+pub async fn ask_question_window(request: &PopupRequest) -> Result<Option<String>> {
     use crate::queue::client::{ask_or_spawn, socket_path};
 
     crate::app::cli::record_popup_session(request);
