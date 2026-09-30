@@ -496,8 +496,9 @@ Here is my original instruction:
     <!-- 内容区域 - 可滚动 -->
     <div class="flex-1 overflow-y-auto scrollbar-thin">
       <QueueCardBar v-if="isHost" />
-      <div v-if="telegramStatusText" class="mx-2 mt-2 px-3 py-1.5 text-xs rounded bg-warning-100 text-warning-700 border border-warning-300">
-        {{ telegramStatusText }}
+      <div v-if="telegramStatusText" class="mx-2 mt-2 px-3 py-1.5 text-xs rounded-lg flex items-start gap-2 bg-warning/10 dark:bg-warning/20 border border-warning/20 dark:border-warning/30 text-warning">
+        <div class="i-carbon-warning mt-0.5 flex-shrink-0" />
+        <span>{{ telegramStatusText }}</span>
       </div>
 
       <!-- 消息内容 - 允许选中 -->
