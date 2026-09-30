@@ -1,6 +1,8 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
+import { initMcpTools } from './useMcpTools'
+import { deliverResponse, startQuestionQueue, useQuestionQueue } from './useQuestionQueue'
 
 /**
  * MCP处理组合式函数
@@ -13,6 +15,9 @@ export function useMcpHandler() {
    * 统一的MCP响应处理
    */
   async function handleMcpResponse(response: any) {
+    // 提问窗口里 McpPopup 已把回答交回队列，这里不再重复发送
+    if (useQuestionQueue().isHost.value)
+      return
     try {
       // 通过Tauri命令发送响应并退出应用
       await invoke('send_mcp_response', { response })
@@ -27,6 +32,10 @@ export function useMcpHandler() {
    * 统一的MCP取消处理
    */
   async function handleMcpCancel() {
+    if (useQuestionQueue().isHost.value) {
+      await deliverResponse((mcpRequest.value as any)?.id, 'CANCELLED')
+      return
+    }
     try {
       // 发送取消信息并退出应用
       await invoke('send_mcp_response', { response: 'CANCELLED' })
@@ -99,6 +108,23 @@ export function useMcpHandler() {
    * 检查MCP模式
    */
   async function checkMcpMode() {
+    // 提问窗口：队首卡片就是当前要答的提问，换了就重新显示（播提示音、Telegram 跟过去）
+    if (await startQuestionQueue()) {
+      const { head } = useQuestionQueue()
+      watch(head, (card, previous) => {
+        if (!card) {
+          mcpRequest.value = null
+          showMcpPopup.value = false
+        }
+        else if (card.id !== previous?.id) {
+          showMcpDialog(card.request)
+        }
+      }, { immediate: true })
+      // 队列空时从托盘打开看到的是设置页，它需要工具配置
+      await initMcpTools()
+      return { isMcp: true, mcpContent: head.value?.request ?? null }
+    }
+
     try {
       const args = await invoke('get_cli_args')
       console.log('📋 CLI args:', args)

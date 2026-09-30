@@ -4,10 +4,12 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { useMessage } from 'naive-ui'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { deliverResponse, useQuestionQueue } from '../../composables/useQuestionQueue'
 
 import PopupActions from './PopupActions.vue'
 import PopupContent from './PopupContent.vue'
 import PopupInput from './PopupInput.vue'
+import QueueCardBar from './QueueCardBar.vue'
 
 interface AppConfig {
   theme: string
@@ -57,6 +59,9 @@ const emit = defineEmits<Emits>()
 
 // 使用消息提示
 const message = useMessage()
+
+// 提问窗口里显示来源 / 剩余张数 / 稍后
+const { isHost } = useQuestionQueue()
 
 // 响应式状态
 const loading = ref(false)
@@ -250,8 +255,7 @@ async function handleSubmit() {
     }
     else {
       // 实际发送响应
-      await invoke('send_mcp_response', { response })
-      await invoke('exit_app')
+      await deliverResponse(props.request?.id, response)
     }
 
     emit('response', response)
@@ -309,8 +313,7 @@ async function handleContinue() {
     }
     else {
       // 实际发送继续请求
-      await invoke('send_mcp_response', { response })
-      await invoke('exit_app')
+      await deliverResponse(props.request?.id, response)
     }
 
     emit('response', response)
@@ -371,8 +374,7 @@ Here is my original instruction:
     }
     else {
       // 实际发送增强请求
-      await invoke('send_mcp_response', { response })
-      await invoke('exit_app')
+      await deliverResponse(props.request?.id, response)
     }
 
     emit('response', response)
@@ -391,6 +393,8 @@ Here is my original instruction:
   <div v-if="isVisible" class="flex flex-col flex-1">
     <!-- 内容区域 - 可滚动 -->
     <div class="flex-1 overflow-y-auto scrollbar-thin">
+      <QueueCardBar v-if="isHost" />
+
       <!-- 消息内容 - 允许选中 -->
       <div class="mx-2 mt-2 mb-1 px-4 py-3 bg-black-100 rounded-lg select-text" data-guide="popup-content">
         <PopupContent :request="request" :loading="loading" :current-theme="props.appConfig.theme" @quote-message="handleQuoteMessage" />
