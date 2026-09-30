@@ -23,6 +23,8 @@ function createSettings() {
   // 继续回复设置
   const continueReplyEnabled = ref(true)
   const continuePrompt = ref('请按照最佳实践继续')
+  const detailViewEnabled = ref(true)
+  const detailPrompt = ref('')
 
   // 窗口约束和 UI 常量
   const windowConstraints = ref({
@@ -104,6 +106,8 @@ function createSettings() {
           const config = replyConfig as any
           continueReplyEnabled.value = config.enable_continue_reply || true
           continuePrompt.value = config.continue_prompt || '请按照最佳实践继续'
+          detailViewEnabled.value = config.enable_detail_view ?? true
+          detailPrompt.value = config.detail_prompt || ''
         }
       }
       catch {
@@ -351,7 +355,7 @@ function createSettings() {
   }
 
   // 更新继续回复设置
-  async function updateReplyConfig(config: { enable_continue_reply?: boolean, continue_prompt?: string }) {
+  async function updateReplyConfig(config: { enable_continue_reply?: boolean, continue_prompt?: string, enable_detail_view?: boolean, detail_prompt?: string }) {
     try {
       await invoke('set_reply_config', { config })
 
@@ -360,6 +364,12 @@ function createSettings() {
       }
       if (config.continue_prompt !== undefined) {
         continuePrompt.value = config.continue_prompt
+      }
+      if (config.enable_detail_view !== undefined) {
+        detailViewEnabled.value = config.enable_detail_view
+      }
+      if (config.detail_prompt !== undefined) {
+        detailPrompt.value = config.detail_prompt
       }
 
       if (message) {
@@ -429,6 +439,8 @@ function createSettings() {
     windowConstraints,
     continueReplyEnabled,
     continuePrompt,
+    detailViewEnabled,
+    detailPrompt,
 
     // 方法
     setMessageInstance,

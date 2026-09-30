@@ -159,6 +159,15 @@ export function useShortcuts() {
     return `${shortcutKeyToString(binding.key_combination)} ${binding.name}`
   })
 
+  // 获取详细查看快捷键的显示文本
+  const detailShortcutText = computed(() => {
+    const binding = getShortcutByAction('detail')
+    if (!binding) {
+      return isMac.value ? '⌘+⇧+D 详细查看' : 'Ctrl+Shift+D 详细查看'
+    }
+    return `${shortcutKeyToString(binding.key_combination)} ${binding.name}`
+  })
+
   // 监听快速发送快捷键
   function useQuickSubmitShortcut(callback: () => void) {
     const binding = computed(() => getShortcutByAction('submit'))
@@ -234,6 +243,31 @@ export function useShortcuts() {
     )
   }
 
+  // 监听详细查看快捷键
+  function useDetailShortcut(callback: () => void) {
+    const binding = computed(() => getShortcutByAction('detail'))
+
+    watch(
+      () => binding.value,
+      (newBinding) => {
+        if (!newBinding)
+          return
+
+        const magicKey = shortcutKeyToMagicKey(newBinding.key_combination)
+        const keyRef = keys[magicKey]
+
+        if (keyRef) {
+          watch(keyRef, (pressed) => {
+            if (pressed) {
+              callback()
+            }
+          })
+        }
+      },
+      { immediate: true },
+    )
+  }
+
   return {
     shortcutConfig,
     isMac,
@@ -247,8 +281,10 @@ export function useShortcuts() {
     quickSubmitShortcutText,
     enhanceShortcutText,
     continueShortcutText,
+    detailShortcutText,
     useQuickSubmitShortcut,
     useEnhanceShortcut,
     useContinueShortcut,
+    useDetailShortcut,
   }
 }

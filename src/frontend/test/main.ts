@@ -79,7 +79,7 @@ if (!window.__TAURI__) {
           return { theme: 'dark' }
         }
         if (command === 'get_reply_config') {
-          return { continue_prompt: '请按照最佳实践继续' }
+          return { continue_prompt: '请按照最佳实践继续', enable_detail_view: true, detail_prompt: '（测试）详细查看' }
         }
         return {}
       },

@@ -10,6 +10,7 @@ interface Props {
   canSubmit?: boolean
   connectionStatus?: string
   continueReplyEnabled?: boolean
+  detailViewEnabled?: boolean
   inputStatusText?: string
 }
 
@@ -17,6 +18,7 @@ interface Emits {
   submit: []
   continue: []
   enhance: []
+  detail: []
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -25,6 +27,7 @@ const props = withDefaults(defineProps<Props>(), {
   canSubmit: false,
   connectionStatus: '已连接',
   continueReplyEnabled: true,
+  detailViewEnabled: true,
   inputStatusText: '',
 })
 
@@ -35,9 +38,11 @@ const {
   quickSubmitShortcutText,
   enhanceShortcutText,
   continueShortcutText,
+  detailShortcutText,
   useQuickSubmitShortcut,
   useEnhanceShortcut,
   useContinueShortcut,
+  useDetailShortcut,
   loadShortcutConfig,
 } = useShortcuts()
 
@@ -80,6 +85,12 @@ useContinueShortcut(() => {
   }
 })
 
+useDetailShortcut(() => {
+  if (props.detailViewEnabled && !props.submitting) {
+    handleDetail()
+  }
+})
+
 function handleSubmit() {
   if (props.canSubmit && !props.submitting) {
     emit('submit')
@@ -95,6 +106,13 @@ function handleContinue() {
 function handleEnhance() {
   if (!props.submitting) {
     emit('enhance')
+  }
+}
+
+// 详细查看：不回答卡片，先让 agent 把内容做成可视化页面讲明白
+function handleDetail() {
+  if (!props.submitting) {
+    emit('detail')
   }
 }
 
@@ -120,6 +138,26 @@ onMounted(() => {
       <!-- 右侧操作按钮 -->
       <div class="flex items-center" data-guide="popup-actions">
         <n-space size="small">
+          <!-- 详细查看按钮：放最左，表示「先别答，先讲明白」 -->
+          <n-tooltip v-if="detailViewEnabled" trigger="hover" placement="top">
+            <template #trigger>
+              <n-button
+                :disabled="submitting"
+                :loading="submitting"
+                size="medium"
+                type="default"
+                data-guide="detail-button"
+                @click="handleDetail"
+              >
+                <template #icon>
+                  <div class="i-carbon-idea w-4 h-4" />
+                </template>
+                详细查看
+              </n-button>
+            </template>
+            {{ detailShortcutText }}
+          </n-tooltip>
+
           <!-- 增强按钮 -->
           <n-tooltip trigger="hover" placement="top">
             <template #trigger>

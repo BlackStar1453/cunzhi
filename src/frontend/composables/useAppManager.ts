@@ -34,6 +34,8 @@ export function useAppManager() {
       reply: {
         enabled: settings.continueReplyEnabled.value,
         prompt: settings.continuePrompt.value,
+        detailEnabled: settings.detailViewEnabled.value,
+        detailPrompt: settings.detailPrompt.value,
       },
     }
 

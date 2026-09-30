@@ -16,6 +16,8 @@ interface AppConfig {
   reply: {
     enabled: boolean
     prompt: string
+    detailEnabled?: boolean
+    detailPrompt?: string
   }
 }
 

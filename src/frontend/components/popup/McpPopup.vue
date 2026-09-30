@@ -26,6 +26,8 @@ interface AppConfig {
   reply: {
     enabled: boolean
     prompt: string
+    detailEnabled?: boolean
+    detailPrompt?: string
   }
 }
 
@@ -74,6 +76,9 @@ const inputRef = ref()
 // 继续回复配置
 const continueReplyEnabled = ref(true)
 const continuePrompt = ref('请按照最佳实践继续')
+// 详细查看配置（默认文案以 Rust 侧 DEFAULT_DETAIL_PROMPT 为准，这里只是拿不到配置时的兜底）
+const detailViewEnabled = ref(true)
+const detailPrompt = ref('我还没看懂这张卡片涉及的内容。请用 /show-me-html 把它做成可视化页面帮我理解，页面打开后把这张卡片原样重新提问一次。')
 
 // 计算属性
 const isVisible = computed(() => !!props.request)
@@ -101,6 +106,9 @@ async function loadReplyConfig() {
       const replyConfig = config as any
       continueReplyEnabled.value = replyConfig.enable_continue_reply ?? true
       continuePrompt.value = replyConfig.continue_prompt ?? '请按照最佳实践继续'
+      detailViewEnabled.value = replyConfig.enable_detail_view ?? true
+      if (replyConfig.detail_prompt)
+        detailPrompt.value = replyConfig.detail_prompt
     }
   }
   catch (error) {
@@ -113,6 +121,10 @@ watch(() => props.appConfig.reply, (newReplyConfig) => {
   if (newReplyConfig) {
     continueReplyEnabled.value = newReplyConfig.enabled
     continuePrompt.value = newReplyConfig.prompt
+    if (newReplyConfig.detailEnabled !== undefined)
+      detailViewEnabled.value = newReplyConfig.detailEnabled
+    if (newReplyConfig.detailPrompt)
+      detailPrompt.value = newReplyConfig.detailPrompt
   }
 }, { deep: true, immediate: true })
 
@@ -344,6 +356,46 @@ async function handleContinue() {
   }
 }
 
+// 处理详细查看按钮点击：把固定文案（加上输入框里已打的字）作为回答发回，
+// agent 收到后用 show-me-html 讲明白，再重新提问同一张卡片
+async function handleDetail() {
+  if (submitting.value)
+    return
+
+  submitting.value = true
+
+  try {
+    const focus = userInput.value.trim()
+    const response = {
+      user_input: focus ? `${detailPrompt.value}\n\n我特别想弄清楚的是：${focus}` : detailPrompt.value,
+      selected_options: [],
+      images: [],
+      metadata: {
+        timestamp: new Date().toISOString(),
+        request_id: props.request?.id || null,
+        source: 'popup_detail',
+      },
+    }
+
+    if (props.mockMode) {
+      await new Promise(resolve => setTimeout(resolve, 1000))
+      message.success('详细查看请求发送成功')
+    }
+    else {
+      await deliverResponse(props.request?.id, response)
+    }
+
+    emit('response', response)
+  }
+  catch (error) {
+    console.error('发送详细查看请求失败:', error)
+    message.error('详细查看请求失败，请重试')
+  }
+  finally {
+    submitting.value = false
+  }
+}
+
 // 处理引用消息
 function handleQuoteMessage(messageContent: string) {
   if (inputRef.value) {
@@ -430,8 +482,9 @@ Here is my original instruction:
     <div class="flex-shrink-0 bg-black-100 border-t-2 border-black-200" data-guide="popup-actions">
       <PopupActions
         :request="request" :loading="loading" :submitting="submitting" :can-submit="canSubmit"
-        :continue-reply-enabled="continueReplyEnabled" :input-status-text="inputStatusText"
-        @submit="handleSubmit" @continue="handleContinue" @enhance="handleEnhance"
+        :continue-reply-enabled="continueReplyEnabled" :detail-view-enabled="detailViewEnabled"
+        :input-status-text="inputStatusText"
+        @submit="handleSubmit" @continue="handleContinue" @enhance="handleEnhance" @detail="handleDetail"
       />
     </div>
   </div>

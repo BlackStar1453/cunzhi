@@ -24,6 +24,8 @@ interface AppConfig {
   reply: {
     enabled: boolean
     prompt: string
+    detailEnabled?: boolean
+    detailPrompt?: string
   }
 }
 
@@ -45,7 +47,7 @@ interface Emits {
   stopAudio: []
   testAudioError: [error: any]
   updateWindowSize: [size: { width: number, height: number, fixed: boolean }]
-  updateReplyConfig: [config: { enable_continue_reply?: boolean, continue_prompt?: string }]
+  updateReplyConfig: [config: { enable_continue_reply?: boolean, continue_prompt?: string, enable_detail_view?: boolean, detail_prompt?: string }]
   messageReady: [message: any]
   configReloaded: []
 }
