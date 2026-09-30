@@ -64,7 +64,18 @@ ADR-0001（唯一提问窗口 + 卡片队列）落地时，经 Codex 五轮审�
 - 让它把「本分支新引入」和「main 本来就有」分开列，并只统计能给出具体失败时序的 HIGH/MEDIUM，否则每轮都会混入旧问题和纯理论问题。
 - 每条结论都要自己对照代码核实再修；它的静态分析没跑过真实 GUI 和 Telegram。
 
-## 六、main 上已知、尚未修的 Telegram 问题
+## 六、Telegram 监听（ADR-0003 后）
 
-- 非默认 Bot 的监听用了默认 Bot 的 API 地址：指定 Bot 用自定义地址时，消息发得出去，回复却收不到（`start_telegram_listener` 读的是 `get_default_bot()` 的 `api_base_url`）。
-- 监听初始化时 `get_updates().limit(10)` 只把 offset 前移、不处理内容：消息发出后你立刻回复的那一下会被丢掉，要重发。
+第六节原来记的两个问题已随 ADR-0003 修掉：监听直接复用发卡片的那个 `TelegramCore`（同一 Bot、同一 API 地址）；起监听前先 `getUpdates(offset=-1)` 清积压拿基准 offset，**再**发卡片，所以卡片发出后的每条回复都能收到，之前积压的旧消息也不会当成本卡片的输入。
+
+新增的不变量：
+
+| 不变量 | 落在哪里 |
+|---|---|
+| 顺序固定：清积压 → 发选项消息 → 发操作消息 → 起监听（带基准 offset 与操作消息 ID）。任何一步不要调换 | `start_telegram_sync`（telegram/commands.rs）、`handle_telegram_only_mcp_request`（telegram/mcp_handler.rs） |
+| 文本回复只认操作消息之后的（`guard::text_is_for_card`）；按钮只认本卡片那条选项消息 | 两个监听循环的 `Message` 分支 |
+| 同一 Bot token 同一时刻只有一个 getUpdates：监听前拿 `<tmp>/cunzhi-telegram-<哈希>.lock`（`guard::ListenerLease`），拿不到就不监听并告诉卡片 | 两个监听函数开头 |
+| 轮询出错不静默：warn 日志 + `telegram-status` 事件（带卡片编号），卡片上显示；恢复后发 `ok` 清掉 | `start_telegram_listener` 的 `Err` 分支、`McpPopup.setupTelegramStatusListener` |
+| 纯 Telegram 模式（`hide_frontend_popup`）也走提问窗口：`ask_user` 与 `--mcp-request` 垫片不再绕过；提问窗口在该模式下不自动弹出（`queue/window.rs` 的 `telegram_only_mode`），托盘仍可打开 | mcp/handlers/popup.rs、app/cli.rs、queue/window.rs |
+
+验证时的一个技巧：Bot 的 `api_base_url` 可以指到本地假 Telegram 服务，用它记录调用顺序、喂积压更新，就能不碰真 Telegram 验清积压与过滤。
