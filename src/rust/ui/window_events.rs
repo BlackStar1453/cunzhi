@@ -11,6 +11,12 @@ pub fn setup_window_event_listeners(app_handle: &AppHandle) {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 // 阻止默认的关闭行为
                 api.prevent_close();
+
+                // 提问窗口只收起，卡片保留（ADR-0001）
+                if crate::queue::is_host_mode() {
+                    crate::queue::window::hide_main_window(&app_handle_clone);
+                    return;
+                }
                 
                 let app_handle = app_handle_clone.clone();
                 

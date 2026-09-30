@@ -94,6 +94,16 @@ impl TelegramCore {
         predefined_options: &[String],
         is_markdown: bool,
     ) -> Result<()> {
+        self.send_options_message_with_id(message, predefined_options, is_markdown).await.map(|_| ())
+    }
+
+    /// 同 send_options_message，另返回消息 ID（能拿到时），供监听只认自己那条消息的按钮
+    pub async fn send_options_message_with_id(
+        &self,
+        message: &str,
+        predefined_options: &[String],
+        is_markdown: bool,
+    ) -> Result<Option<i32>> {
         // 处理消息内容
         let processed_message = if is_markdown {
             process_telegram_markdown(message)
@@ -116,7 +126,7 @@ impl TelegramCore {
         }
 
         match send_request.await {
-            Ok(_) => Ok(()),
+            Ok(sent) => Ok(Some(sent.id.0)),
             Err(e) => {
                 let error_str = e.to_string();
 
@@ -125,8 +135,8 @@ impl TelegramCore {
                 let has_ok_true = error_str.contains("\\\"ok\\\":true");
 
                 if has_parsing_json && has_ok_true {
-                    // 消息实际发送成功
-                    Ok(())
+                    // 消息实际发送成功（拿不到 ID）
+                    Ok(None)
                 } else {
                     Err(anyhow::anyhow!("发送选项消息失败: {}", e))
                 }

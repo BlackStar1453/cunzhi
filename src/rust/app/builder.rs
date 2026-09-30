@@ -127,7 +127,13 @@ pub fn build_tauri_app() -> Builder<tauri::Wry> {
             check_for_updates,
             download_and_install_update,
             get_current_version,
-            restart_app
+            restart_app,
+
+            // 提问窗口卡片队列（ADR-0001）
+            crate::queue::window::queue_is_host,
+            crate::queue::window::queue_snapshot,
+            crate::queue::window::queue_answer,
+            crate::queue::window::queue_later
         ])
         .setup(|app| {
             let app_handle = app.handle().clone();
@@ -138,6 +144,11 @@ pub fn build_tauri_app() -> Builder<tauri::Wry> {
                     log_important!(error, "应用初始化失败: {}", e);
                 }
             });
+
+            #[cfg(unix)]
+            if crate::queue::is_host_mode() {
+                crate::queue::window::setup_question_window(&app_handle)?;
+            }
 
             Ok(())
         })

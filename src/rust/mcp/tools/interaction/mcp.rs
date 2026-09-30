@@ -2,7 +2,7 @@ use anyhow::Result;
 use rmcp::{Error as McpError, model::*};
 
 use crate::mcp::{ZhiRequest, PopupRequest};
-use crate::mcp::handlers::{create_tauri_popup, parse_mcp_response};
+use crate::mcp::handlers::{ask_user, parse_mcp_response};
 use crate::mcp::utils::{generate_request_id, popup_error};
 
 /// 智能代码审查交互工具
@@ -82,7 +82,7 @@ impl InteractionTool {
 
         log_important!(info, "📤 发送 PopupRequest，session_id: {:?}", popup_request.session_id);
 
-        match create_tauri_popup(&popup_request) {
+        match ask_user(&popup_request).await {
             Ok(response) => {
                 // 解析响应内容，支持文本和图片
                 let content = parse_mcp_response(&response)?;

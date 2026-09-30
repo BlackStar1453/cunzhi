@@ -510,6 +510,10 @@ pub async fn open_external_url(url: String) -> Result<(), String> {
 #[tauri::command]
 pub async fn exit_app(app: AppHandle) -> Result<(), String> {
     // 直接调用强制退出，用于程序内部的退出操作（如MCP响应后退出）
+    // 提问窗口答完一张不退出，由队列决定显示下一张还是收起（ADR-0001）
+    if crate::queue::is_host_mode() {
+        return Ok(());
+    }
     crate::ui::exit::force_exit_app(app).await
 }
 
