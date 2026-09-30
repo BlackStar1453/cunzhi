@@ -11,19 +11,29 @@ pub fn socket_path() -> PathBuf {
     std::env::temp_dir().join(format!("cunzhi-queue-{}.sock", user))
 }
 
-/// 托管方绑定 socket。已有活着的托管方时返回 None；残留文件连不上则删掉重绑。
-pub async fn bind_host(path: &Path) -> io::Result<Option<UnixListener>> {
-    match UnixListener::bind(path) {
-        Ok(listener) => Ok(Some(listener)),
-        Err(e) if e.kind() == io::ErrorKind::AddrInUse => {
-            if UnixStream::connect(path).await.is_ok() {
-                return Ok(None);
-            }
-            std::fs::remove_file(path)?;
-            UnixListener::bind(path).map(Some)
-        }
-        Err(e) => Err(e),
+/// 托管方手里的 socket：连同选举锁一起持有，进程退出时锁自动释放。
+pub struct HostBinding {
+    pub listener: UnixListener,
+    _lock: std::fs::File,
+}
+
+/// 托管方绑定 socket。用 `<socket>.lock` 文件锁选举：拿到锁的才托管，
+/// 拿不到说明已有活着的托管方，返回 None；拿到锁时残留的 socket 文件直接删掉重绑。
+pub async fn bind_host(path: &Path) -> io::Result<Option<HostBinding>> {
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path.with_extension("lock"))?;
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(std::fs::TryLockError::WouldBlock) => return Ok(None),
+        Err(std::fs::TryLockError::Error(e)) => return Err(e),
     }
+    if path.exists() {
+        std::fs::remove_file(path)?;
+    }
+    Ok(Some(HostBinding { listener: UnixListener::bind(path)?, _lock: lock }))
 }
 
 /// 提问并等回答。Some(回答)；None = 提问窗口在回答前退出了。

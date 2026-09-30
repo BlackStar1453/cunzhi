@@ -173,3 +173,28 @@ async fn asking_fails_when_window_never_comes_up() {
     let result = ask_or_spawn(&path, &req("a"), || Ok(()), Duration::from_millis(300)).await;
     assert!(result.is_err());
 }
+
+#[test]
+fn only_one_of_many_simultaneous_hosts_wins() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("q.sock");
+    let barrier = Arc::new(std::sync::Barrier::new(20));
+    let handles: Vec<_> = (0..20)
+        .map(|_| {
+            let path = path.clone();
+            let barrier = barrier.clone();
+            std::thread::spawn(move || {
+                let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+                rt.block_on(async {
+                    barrier.wait();
+                    let bound = bind_host(&path).await.unwrap();
+                    // 持有到所有人都比完，模拟托管方一直活着
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                    bound.is_some()
+                })
+            })
+        })
+        .collect();
+    let winners = handles.into_iter().map(|h| h.join().unwrap()).filter(|w| *w).count();
+    assert_eq!(winners, 1);
+}

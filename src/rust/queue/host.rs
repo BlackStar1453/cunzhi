@@ -3,7 +3,7 @@ use super::{Card, CardQueue};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{UnixListener, UnixStream};
+use tokio::net::UnixStream;
 use tokio::sync::oneshot;
 
 /// 队列每次变化后交给界面的内容。
@@ -34,8 +34,8 @@ impl QueueHost {
     }
 
     /// 持续接收提问，直到 listener 出错。
-    pub async fn serve(&self, listener: UnixListener) {
-        while let Ok((stream, _)) = listener.accept().await {
+    pub async fn serve(&self, binding: super::client::HostBinding) {
+        while let Ok((stream, _)) = binding.listener.accept().await {
             let host = self.clone();
             tokio::spawn(async move { host.handle(stream).await });
         }

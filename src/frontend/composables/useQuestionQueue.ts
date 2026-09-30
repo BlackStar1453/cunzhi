@@ -24,7 +24,8 @@ export function startQuestionQueue(): Promise<boolean> {
     try {
       isHost.value = await invoke<boolean>('queue_is_host')
     }
-    catch {
+    catch (error) {
+      console.error('判断提问窗口失败:', error)
       isHost.value = false
     }
     if (!isHost.value)
