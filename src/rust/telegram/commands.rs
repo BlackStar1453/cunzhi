@@ -230,10 +230,16 @@ pub async fn start_telegram_sync(
     log_important!(info, "  - session_id: {:?}", session_id);
 
     // 提问窗口里只同步队首卡片：迟到的旧卡片同步直接放弃，不去停掉新卡片的监听（ADR-0001）
-    if !crate::queue::window::is_current_card(&app_handle, request_id.as_deref()) {
+    let Some(generation) = begin_telegram_sync(&app_handle, request_id.as_deref()) else {
         return Ok(());
+    };
+
+    // 提问窗口常驻：每次同步前从磁盘重读配置，设置进程里改过的开关、Bot 立即生效
+    if crate::queue::is_host_mode() {
+        if let Err(e) = crate::config::load_config(&state, &app_handle).await {
+            log_important!(warn, "提问窗口重读配置失败，沿用内存配置: {}", e);
+        }
     }
-    let generation = begin_telegram_sync();
 
     // 获取Telegram配置和指定的 bot
     let (enabled, bot_config, continue_reply_enabled) = {
@@ -293,7 +299,8 @@ pub async fn start_telegram_sync(
     ).map_err(|e| format!("创建Telegram核心失败: {}", e))?;
 
     // 发送选项消息
-    core.send_options_message(&message, &predefined_options, is_markdown)
+    let own_message_id = core
+        .send_options_message_with_id(&message, &predefined_options, is_markdown)
         .await
         .map_err(|e| format!("发送选项消息失败: {}", e))?;
 
@@ -324,6 +331,7 @@ pub async fn start_telegram_sync(
             chat_id_clone,
             app_handle_clone,
             predefined_options,
+            own_message_id,
         )
         .await
         {
@@ -343,14 +351,18 @@ static ACTIVE_LISTENER: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>> =
 /// 每次停掉监听就换一个编号；还在发送中的旧同步据此知道自己已过期
 static SYNC_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// 开始一次同步：停掉上一张的监听并领一个新编号（同一把锁内完成，并发时编号不会重复）
-fn begin_telegram_sync() -> u64 {
+/// 开始一次同步：确认仍是队首、停掉上一张的监听、领新编号，三步在同一把锁内完成；
+/// 已不是队首时返回 None，不碰别的卡片的监听
+fn begin_telegram_sync(app: &AppHandle, request_id: Option<&str>) -> Option<u64> {
     let mut active = ACTIVE_LISTENER.lock().unwrap();
+    if !crate::queue::window::is_current_card(app, request_id) {
+        return None;
+    }
     let generation = SYNC_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
     if let Some(handle) = active.take() {
         handle.abort();
     }
-    generation
+    Some(generation)
 }
 
 /// 停掉当前卡片的 Telegram 监听（换卡片或队列清空时）
@@ -368,6 +380,7 @@ async fn start_telegram_listener(
     chat_id: String,
     app_handle: AppHandle,
     predefined_options_list: Vec<String>,
+    own_message_id: Option<i32>,
 ) -> Result<(), String> {
     // 从AppHandle获取应用状态来读取API URL配置
     let api_url = match app_handle.try_state::<AppState>() {
@@ -399,7 +412,7 @@ async fn start_telegram_listener(
 
     // 用于跟踪选项状态和消息ID
     let mut selected_options: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let mut options_message_id: Option<i32> = None;
+    let mut options_message_id: Option<i32> = own_message_id;
     let mut user_input: String = String::new(); // 存储用户输入的文本
     let predefined_options = predefined_options_list;
     let has_options = !predefined_options.is_empty(); // 是否有预定义选项
@@ -422,6 +435,11 @@ async fn start_telegram_listener(
                         teloxide::types::UpdateKind::CallbackQuery(callback_query) => {
                             // 只有当有预定义选项时才处理 callback queries
                             if has_options {
+                                // 只认本张卡片那条选项消息上的按钮：同一聊天里其他卡片的旧消息不作数（ADR-0001）
+                                let clicked_message_id = callback_query.message.as_ref().map(|m| m.id().0);
+                                if own_message_id.is_some() && clicked_message_id != own_message_id {
+                                    continue;
+                                }
                                 // 从callback_query中提取消息ID
                                 if let Some(message) = &callback_query.message {
                                     if options_message_id.is_none() {

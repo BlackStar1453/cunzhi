@@ -514,6 +514,8 @@ watch(userInput, () => {
 // 事件监听器引用
 let unlistenCustomPromptUpdate: (() => void) | null = null
 let unlistenWindowMove: (() => void) | null = null
+// 换卡片时组件会重建，异步注册可能晚于卸载：卸载后才注册完成的监听立即注销
+let unmounted = false
 
 // 修复输入法候选框位置的函数
 function fixIMEPosition() {
@@ -542,11 +544,16 @@ async function setupWindowMoveListener() {
     const webview = getCurrentWebviewWindow()
     
     // 监听窗口移动事件
-    unlistenWindowMove = await webview.onMoved(() => {
+    const unlisten = await webview.onMoved(() => {
       // 窗口移动后修复输入法位置
       fixIMEPosition()
     })
-    
+    if (unmounted) {
+      unlisten()
+      return
+    }
+    unlistenWindowMove = unlisten
+
     console.log('窗口移动监听器已设置')
   }
   catch (error) {
@@ -560,16 +567,22 @@ onMounted(async () => {
   await loadCustomPrompts()
 
   // 监听自定义prompt更新事件
-  unlistenCustomPromptUpdate = await listen('custom-prompt-updated', () => {
+  const unlistenPrompt = await listen('custom-prompt-updated', () => {
     console.log('收到自定义prompt更新事件，重新加载数据')
     loadCustomPrompts()
   })
-  
+  if (unmounted) {
+    unlistenPrompt()
+    return
+  }
+  unlistenCustomPromptUpdate = unlistenPrompt
+
   // 设置窗口移动监听器
   setupWindowMoveListener()
 })
 
 onUnmounted(() => {
+  unmounted = true
   // 清理事件监听器
   if (unlistenCustomPromptUpdate) {
     unlistenCustomPromptUpdate()

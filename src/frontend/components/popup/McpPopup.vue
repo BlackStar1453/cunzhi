@@ -179,6 +179,9 @@ function handleTelegramEvent(event: any) {
 
 // 处理选项切换
 function handleOptionToggle(option: string) {
+  // 只接受本张卡片的选项：Telegram 里其他卡片的旧按钮不作数（ADR-0001）
+  if (!props.request?.predefined_options?.includes(option))
+    return
   const index = selectedOptions.value.indexOf(option)
   if (index > -1) {
     // 取消选择
