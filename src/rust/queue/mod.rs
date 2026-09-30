@@ -4,7 +4,9 @@ pub mod card_queue;
 pub mod host;
 #[cfg(unix)]
 pub mod client;
+pub mod window;
 #[cfg(all(test, unix))]
 mod tests;
 
 pub use card_queue::{Card, CardQueue};
+pub use window::is_host_mode;

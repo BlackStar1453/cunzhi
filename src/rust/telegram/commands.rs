@@ -303,7 +303,9 @@ pub async fn start_telegram_sync(
     let chat_id_clone = bot_config.chat_id.clone();
     let app_handle_clone = app_handle.clone();
 
-    tokio::spawn(async move {
+    // 提问窗口里同步只跟当前队首卡片：先停掉上一张的监听（ADR-0001）
+    stop_telegram_listener();
+    let handle = tokio::spawn(async move {
         // 使用统一的监听器，传递选项参数
         match start_telegram_listener(
             bot_token_clone,
@@ -317,8 +319,20 @@ pub async fn start_telegram_sync(
             Err(e) => log_important!(warn, "Telegram消息监听出错: {}", e),
         }
     });
+    *ACTIVE_LISTENER.lock().unwrap() = Some(handle);
 
     Ok(())
+}
+
+/// 正在跟随的那张卡片的 Telegram 监听
+static ACTIVE_LISTENER: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>> =
+    std::sync::Mutex::new(None);
+
+/// 停掉当前卡片的 Telegram 监听（换卡片或队列清空时）
+pub fn stop_telegram_listener() {
+    if let Some(handle) = ACTIVE_LISTENER.lock().unwrap().take() {
+        handle.abort();
+    }
 }
 
 /// 启动Telegram消息监听（统一版本，支持有选项和无选项模式）

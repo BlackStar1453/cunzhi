@@ -4,6 +4,12 @@ use tauri::{AppHandle, Manager};
 
 /// 处理应用退出请求（从前端快捷键调用）
 pub async fn handle_exit_request_internal(app_handle: AppHandle) -> Result<bool, String> {
+    // 提问窗口里退出快捷键只收起窗口，不带走其他 agent 的卡片（ADR-0001）
+    if crate::queue::is_host_mode() {
+        crate::queue::window::hide_main_window(&app_handle);
+        return Ok(false);
+    }
+
     let state = app_handle.state::<AppState>();
     
     log_important!(info, "🔥 处理应用内退出请求");

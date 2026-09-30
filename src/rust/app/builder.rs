@@ -139,6 +139,11 @@ pub fn build_tauri_app() -> Builder<tauri::Wry> {
                 }
             });
 
+            #[cfg(unix)]
+            if crate::queue::is_host_mode() {
+                crate::queue::window::setup_question_window(&app_handle)?;
+            }
+
             Ok(())
         })
 }
