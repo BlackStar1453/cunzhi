@@ -1,3 +1,4 @@
+import { getCurrentWindow } from '@tauri-apps/api/window'
 import {
   create,
   NAlert,
@@ -45,6 +46,7 @@ import {
 } from 'naive-ui'
 import { createApp } from 'vue'
 import App from './App.vue'
+import StashApp from './components/stash/StashApp.vue'
 import 'virtual:uno.css'
 import './assets/styles/style.css'
 
@@ -94,6 +96,7 @@ const naive = create({
   ],
 })
 
-const app = createApp(App)
+// 寄存窗口（ADR-0004）与提问 / 设置窗口共用一个入口，按窗口 label 选根组件
+const app = createApp(getCurrentWindow().label === 'stash' ? StashApp : App)
 app.use(naive)
 app.mount('#app')
