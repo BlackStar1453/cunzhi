@@ -32,18 +32,18 @@ pub fn create_menu_item(app: &AppHandle) -> tauri::Result<MenuItem<Wry>> {
 }
 
 /// 重扫目录；有变化才改菜单文字、通知寄存窗口。
+/// 扫描、比较、通知都在锁内：定时重扫和「开始 / 删除」后的重扫并发时，旧结果不会盖掉新结果。
+/// 只在异步运行时里调用；主线程从不拿这把锁，所以锁内的 `set_text`（要主线程执行）不会互等。
 pub fn rescan(app: &AppHandle) {
     let Ok(d) = dir() else { return };
+    let Some(menu) = app.try_state::<StashMenu>() else { return };
+    let mut last = menu.last.lock().unwrap_or_else(|e| e.into_inner());
     let entries = store::list_in(&d);
     let ids: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
-    let Some(menu) = app.try_state::<StashMenu>() else { return };
-    {
-        let mut last = menu.last.lock().unwrap_or_else(|e| e.into_inner());
-        if last.as_ref() == Some(&ids) {
-            return;
-        }
-        *last = Some(ids);
+    if last.as_ref() == Some(&ids) {
+        return;
     }
+    *last = Some(ids);
     let _ = menu.item.set_text(menu_text(entries.len()));
     let _ = app.emit_to(WINDOW_LABEL, "stash-updated", &entries);
 }
@@ -105,7 +105,7 @@ pub fn start(entry: &StashEntry, dir: &std::path::Path) -> Result<(), String> {
         .map_err(|e| format!("运行 {} 失败: {e}", script.display()))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        return Err(format!("新终端没起来，寄存保留。{err}"));
+        return Err(format!("20 秒内没等到新终端里的 claude，寄存保留。如果新终端其实已经起来了，不要再点「开始」，手动删除这项即可。{err}"));
     }
     store::remove_in(dir, &entry.id)
 }

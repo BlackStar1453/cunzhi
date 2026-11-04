@@ -17,7 +17,13 @@ interface StashEntry {
 }
 
 const { naiveTheme, loadTheme } = useTheme()
-const md = new MarkdownIt({ html: false, linkify: true, breaks: false })
+// 不自动识别链接（`HANDOFF.md` 会被当成域名）；文档里的链接点了也不跳转，否则整个寄存窗口会被导航走
+const md = new MarkdownIt({ html: false, linkify: false, breaks: false })
+
+function blockLinks(e: MouseEvent) {
+  if ((e.target as HTMLElement | null)?.closest('a'))
+    e.preventDefault()
+}
 
 const entries = ref<StashEntry[]>([])
 const selectedId = ref<string | null>(null)
@@ -47,9 +53,14 @@ function applyEntries(list: StashEntry[]) {
     selectedId.value = list[0]?.id ?? null
 }
 
+// 读取期间收到过推送，就丢弃这次读到的列表（推送更新，lessons 第二节）
+let pushVersion = 0
 async function refresh() {
+  const version = pushVersion
   try {
-    applyEntries(await invoke<StashEntry[]>('stash_list'))
+    const list = await invoke<StashEntry[]>('stash_list')
+    if (version === pushVersion)
+      applyEntries(list)
   }
   catch (e) {
     notice.value = { type: 'error', text: String(e) }
@@ -116,7 +127,10 @@ let unmounted = false
 onMounted(async () => {
   loadTheme()
   refresh()
-  const off = await listen<StashEntry[]>('stash-updated', e => applyEntries(e.payload))
+  const off = await listen<StashEntry[]>('stash-updated', (e) => {
+    pushVersion++
+    applyEntries(e.payload)
+  })
   // 卸载后才注册完成的监听要立即注销（lessons 第二节）
   if (unmounted)
     off()
@@ -198,7 +212,7 @@ onUnmounted(() => {
                   {{ docError }}
                 </n-alert>
                 <!-- eslint-disable-next-line vue/no-v-html -- markdown-it 已关闭 html，正文来自本机交接文档 -->
-                <div v-else class="markdown-content prose prose-sm max-w-none" v-html="docHtml" />
+                <div v-else class="markdown-content prose prose-sm max-w-none" @click="blockLinks" v-html="docHtml" />
               </div>
             </n-scrollbar>
           </template>

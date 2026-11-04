@@ -38,7 +38,7 @@ pub fn list_in(dir: &Path) -> Vec<StashEntry> {
         .collect();
     // 按时间点比较（不同时区的字符串不能直接比），解析不了的排最后
     let key = |e: &StashEntry| chrono::DateTime::parse_from_rfc3339(&e.created_at).ok();
-    items.sort_by(|a, b| key(b).cmp(&key(a)));
+    items.sort_by(|a, b| key(b).cmp(&key(a)).then_with(|| b.id.cmp(&a.id)));
     items
 }
 
