@@ -37,7 +37,8 @@
           "identifier": "main-capability",
           "description": "Main window capabilities",
           "windows": [
-            "main"
+            "main",
+            "stash"
           ],
           "permissions": [
             "core:event:allow-listen",

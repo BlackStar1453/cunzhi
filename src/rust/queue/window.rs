@@ -51,6 +51,7 @@ pub fn setup_question_window(app: &AppHandle) -> tauri::Result<()> {
 
     hide_main_window(app);
     setup_tray(app)?;
+    crate::stash::host::start_rescan_loop(app);
 
     let notify_app = app.clone();
     let last_len = AtomicUsize::new(0);
@@ -105,7 +106,8 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
 
     let show = MenuItem::with_id(app, "show", "显示提问窗口", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "退出（等待中的提问按取消返回）", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show, &quit])?;
+    let stash = crate::stash::host::create_menu_item(app)?;
+    let menu = Menu::with_items(app, &[&show, &stash, &quit])?;
     let mut tray = TrayIconBuilder::with_id(TRAY_ID).menu(&menu).tooltip("寸止：没有等你回答的提问");
     if let Some(icon) = app.default_window_icon() {
         tray = tray.icon(icon.clone());
@@ -117,6 +119,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                 let _ = window.set_focus();
             }
         }
+        crate::stash::host::MENU_ID => crate::stash::host::open_window(app),
         "quit" => {
             // 不在主线程上动队列：通知里的窗口操作要主线程执行，会互等
             let app = app.clone();

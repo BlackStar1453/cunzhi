@@ -133,7 +133,17 @@ pub fn build_tauri_app() -> Builder<tauri::Wry> {
             crate::queue::window::queue_is_host,
             crate::queue::window::queue_snapshot,
             crate::queue::window::queue_answer,
-            crate::queue::window::queue_later
+            crate::queue::window::queue_later,
+
+            // 寄存（ADR-0004）
+            #[cfg(unix)]
+            crate::stash::host::stash_list,
+            #[cfg(unix)]
+            crate::stash::host::stash_read_doc,
+            #[cfg(unix)]
+            crate::stash::host::stash_start,
+            #[cfg(unix)]
+            crate::stash::host::stash_delete
         ])
         .setup(|app| {
             let app_handle = app.handle().clone();
