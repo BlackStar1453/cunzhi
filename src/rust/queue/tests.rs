@@ -100,16 +100,52 @@ async fn asker_that_goes_away_has_its_card_removed() {
     assert!(!f.host.answer("b", "\"迟到\"".into()));
 }
 
+fn parked(host: &QueueHost) -> Vec<String> {
+    host.parked_snapshot().into_iter().map(|c| c.id).collect()
+}
+
 #[tokio::test]
-async fn later_moves_card_to_the_back() {
+async fn parking_the_only_card_empties_queue_and_resume_brings_it_back() {
     let f = start_host().await;
-    let _a = spawn_ask(&f.path, "a");
+    let a = spawn_ask(&f.path, "a");
     wait_until(|| ids(&f.host) == ["a"]).await;
-    let _b = spawn_ask(&f.path, "b");
-    wait_until(|| ids(&f.host) == ["a", "b"]).await;
-    assert!(f.host.later("a"));
-    assert_eq!(ids(&f.host), ["b", "a"]);
+    assert!(f.host.park("a"));
+    assert!(ids(&f.host).is_empty());
+    assert_eq!(parked(&f.host), ["a"]);
+    {
+        let changes = f.changes.lock().unwrap();
+        let last = changes.last().unwrap();
+        assert!(last.head_changed && last.cards.is_empty());
+        assert_eq!(last.parked.len(), 1);
+    }
+    assert!(f.host.resume("a"));
+    assert_eq!(ids(&f.host), ["a"]);
     assert!(f.changes.lock().unwrap().last().unwrap().head_changed);
+    // 提问方一直在等，放回后还能正常回答
+    assert!(f.host.answer("a", "\"好\"".into()));
+    assert_eq!(a.await.unwrap().unwrap().as_deref(), Some("\"好\""));
+}
+
+#[tokio::test]
+async fn disconnect_removes_parked_card() {
+    let f = start_host().await;
+    let a = spawn_ask(&f.path, "a");
+    wait_until(|| ids(&f.host) == ["a"]).await;
+    f.host.park("a");
+    a.abort();
+    wait_until(|| parked(&f.host).is_empty()).await;
+    assert!(!f.host.resume("a"));
+}
+
+#[tokio::test]
+async fn closing_the_window_releases_parked_askers() {
+    let f = start_host().await;
+    let a = spawn_ask(&f.path, "a");
+    wait_until(|| ids(&f.host) == ["a"]).await;
+    f.host.park("a");
+    f.host.close_all();
+    assert_eq!(a.await.unwrap().unwrap(), None);
+    assert!(parked(&f.host).is_empty());
 }
 
 #[tokio::test]

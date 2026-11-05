@@ -10,6 +10,8 @@ use tokio::sync::oneshot;
 #[derive(Debug, Clone)]
 pub struct QueueChange {
     pub cards: Vec<Card>,
+    /// 待会处理的卡片（ADR-0005），托盘子菜单用。
+    pub parked: Vec<Card>,
     /// 队首换了一张（含由空变有、由有变空）。
     pub head_changed: bool,
 }
@@ -89,11 +91,14 @@ impl QueueHost {
     /// 通知时重新读队列：不论多个改动的通知谁先谁后，界面最后看到的都是最新队列。
     fn notify_latest(&self) {
         let mut notified_head = self.notified_head.lock().unwrap();
-        let cards = self.snapshot();
+        let (cards, parked) = {
+            let inner = self.inner.lock().unwrap();
+            (inner.queue.snapshot(), inner.queue.parked_snapshot())
+        };
         let head = cards.first().map(|c| c.id.clone());
         let head_changed = *notified_head != head;
         *notified_head = head;
-        (self.notify)(QueueChange { cards, head_changed });
+        (self.notify)(QueueChange { cards, parked, head_changed });
     }
 
     pub fn snapshot(&self) -> Vec<Card> {
@@ -112,12 +117,18 @@ impl QueueHost {
         waiter.map_or(false, |tx| tx.send(response).is_ok())
     }
 
-    /// 稍后：排到队尾，返回是否移动了。
-    pub fn later(&self, id: &str) -> bool {
-        if self.inner.lock().unwrap().queue.len() < 2 {
-            return false;
-        }
-        self.mutate(|inner| inner.queue.later(id))
+    pub fn parked_snapshot(&self) -> Vec<Card> {
+        self.inner.lock().unwrap().queue.parked_snapshot()
+    }
+
+    /// 待会处理：移出队列，提问方继续等。返回是否移动了。
+    pub fn park(&self, id: &str) -> bool {
+        self.mutate(|inner| inner.queue.park(id))
+    }
+
+    /// 把待会处理的卡片放回队首。返回是否移动了。
+    pub fn resume(&self, id: &str) -> bool {
+        self.mutate(|inner| inner.queue.resume(id))
     }
 
     /// 退出前调用：所有还在等的提问方都会收到连接关闭。

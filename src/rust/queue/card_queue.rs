@@ -10,9 +10,11 @@ pub struct Card {
 }
 
 /// 还没回答的卡片，按到达先后排好；窗口只显示队首。
+/// 按过「待会处理」的卡片另放在 parked 里，不算在队列中（ADR-0005）。
 #[derive(Debug, Default)]
 pub struct CardQueue {
     cards: VecDeque<Card>,
+    parked: Vec<Card>,
 }
 
 impl CardQueue {
@@ -38,28 +40,39 @@ impl CardQueue {
         self.cards.is_empty()
     }
 
-    /// 回答或提问方断开：移出这张卡片。
+    /// 回答或提问方断开：移出这张卡片（不论在队列里还是待会处理）。
     pub fn remove(&mut self, id: &str) -> Option<Card> {
-        let index = self.cards.iter().position(|c| c.id == id)?;
-        self.cards.remove(index)
+        if let Some(index) = self.cards.iter().position(|c| c.id == id) {
+            return self.cards.remove(index);
+        }
+        let index = self.parked.iter().position(|c| c.id == id)?;
+        Some(self.parked.remove(index))
     }
 
-    /// 稍后：这张排到队尾；只剩一张时不动，返回是否移动了。
-    pub fn later(&mut self, id: &str) -> bool {
-        if self.cards.len() < 2 {
-            return false;
-        }
-        match self.remove(id) {
-            Some(card) => {
-                self.cards.push_back(card);
-                true
-            }
-            None => false,
-        }
+    /// 待会处理：移出队列，放到待会处理列表末尾；只剩一张也可以。返回是否移动了。
+    pub fn park(&mut self, id: &str) -> bool {
+        let Some(index) = self.cards.iter().position(|c| c.id == id) else { return false };
+        let card = self.cards.remove(index).expect("index 来自 position");
+        self.parked.push(card);
+        true
     }
 
+    /// 从待会处理放回队首。返回是否移动了。
+    pub fn resume(&mut self, id: &str) -> bool {
+        let Some(index) = self.parked.iter().position(|c| c.id == id) else { return false };
+        let card = self.parked.remove(index);
+        self.cards.push_front(card);
+        true
+    }
+
+    /// 卡片队列（不含待会处理的卡片）。
     pub fn snapshot(&self) -> Vec<Card> {
         self.cards.iter().cloned().collect()
+    }
+
+    /// 待会处理的卡片，按放进去的先后。
+    pub fn parked_snapshot(&self) -> Vec<Card> {
+        self.parked.clone()
     }
 }
 
@@ -108,30 +121,69 @@ mod tests {
         assert!(q.remove("zzz").is_none());
     }
 
+    fn parked_ids(q: &CardQueue) -> Vec<String> {
+        q.parked_snapshot().into_iter().map(|c| c.id).collect()
+    }
+
     #[test]
-    fn later_moves_head_to_tail() {
+    fn park_moves_head_out_of_queue() {
+        let mut q = CardQueue::new();
+        q.push(card("a"));
+        q.push(card("b"));
+        assert!(q.park("a"));
+        assert_eq!(ids(&q), ["b"]);
+        assert_eq!(parked_ids(&q), ["a"]);
+    }
+
+    #[test]
+    fn park_works_on_the_only_card() {
+        let mut q = CardQueue::new();
+        q.push(card("a"));
+        assert!(q.park("a"));
+        assert!(q.is_empty());
+        assert_eq!(parked_ids(&q), ["a"]);
+    }
+
+    #[test]
+    fn park_unknown_or_already_parked_does_nothing() {
+        let mut q = CardQueue::new();
+        q.push(card("a"));
+        assert!(!q.park("zzz"));
+        assert!(q.park("a"));
+        assert!(!q.park("a"));
+        assert_eq!(parked_ids(&q), ["a"]);
+    }
+
+    #[test]
+    fn parked_cards_keep_parking_order() {
+        let mut q = CardQueue::new();
+        q.push(card("a"));
+        q.push(card("b"));
+        q.park("b");
+        q.park("a");
+        assert_eq!(parked_ids(&q), ["b", "a"]);
+    }
+
+    #[test]
+    fn resume_puts_parked_card_at_head() {
         let mut q = CardQueue::new();
         q.push(card("a"));
         q.push(card("b"));
         q.push(card("c"));
-        assert!(q.later("a"));
-        assert_eq!(ids(&q), ["b", "c", "a"]);
+        q.park("a");
+        assert!(q.resume("a"));
+        assert_eq!(ids(&q), ["a", "b", "c"]);
+        assert!(parked_ids(&q).is_empty());
+        assert!(!q.resume("a"));
+        assert!(!q.resume("b"));
     }
 
     #[test]
-    fn later_on_single_card_does_nothing() {
+    fn remove_also_drops_parked_card() {
         let mut q = CardQueue::new();
         q.push(card("a"));
-        assert!(!q.later("a"));
-        assert_eq!(ids(&q), ["a"]);
-    }
-
-    #[test]
-    fn later_on_unknown_card_does_nothing() {
-        let mut q = CardQueue::new();
-        q.push(card("a"));
-        q.push(card("b"));
-        assert!(!q.later("zzz"));
-        assert_eq!(ids(&q), ["a", "b"]);
+        q.park("a");
+        assert_eq!(q.remove("a").unwrap().id, "a");
+        assert!(parked_ids(&q).is_empty());
     }
 }

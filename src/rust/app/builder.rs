@@ -133,7 +133,7 @@ pub fn build_tauri_app() -> Builder<tauri::Wry> {
             crate::queue::window::queue_is_host,
             crate::queue::window::queue_snapshot,
             crate::queue::window::queue_answer,
-            crate::queue::window::queue_later,
+            crate::queue::window::queue_park,
 
             // 寄存（ADR-0004）
             #[cfg(unix)]

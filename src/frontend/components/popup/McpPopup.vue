@@ -62,7 +62,7 @@ const emit = defineEmits<Emits>()
 // 使用消息提示
 const message = useMessage()
 
-// 提问窗口里显示来源 / 剩余张数 / 稍后
+// 提问窗口里显示来源 / 剩余张数 / 待会处理
 const { isHost } = useQuestionQueue()
 
 // 响应式状态

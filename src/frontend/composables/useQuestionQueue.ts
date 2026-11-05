@@ -56,9 +56,9 @@ export async function deliverResponse(requestId: string | null | undefined, resp
   await invoke('exit_app')
 }
 
-/** 稍后：这张排到队尾，先答后面的。 */
-export async function answerLater(id: string) {
-  await invoke('queue_later', { id })
+/** 待会处理：这张移出队列，放进托盘「待会处理（N）」，在那里点回来（ADR-0005）。 */
+export async function parkForLater(id: string) {
+  await invoke('queue_park', { id })
 }
 
 /** 来源：工作目录 `path:branch` 或 `path` → 项目名与分支。 */

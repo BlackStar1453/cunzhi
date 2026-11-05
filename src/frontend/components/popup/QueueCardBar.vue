@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { answerLater, describeSource, describeWaited, useQuestionQueue } from '../../composables/useQuestionQueue'
+import { describeSource, describeWaited, parkForLater, useQuestionQueue } from '../../composables/useQuestionQueue'
 
-// 提问窗口里卡片顶部一行：来源、已等待多久、还有几张、稍后（ADR-0001）
+// 提问窗口里卡片顶部一行：来源、已等待多久、还有几张、待会处理（ADR-0001、ADR-0005）
 const { cards, head } = useQuestionQueue()
 const now = ref(Date.now())
 let timer: ReturnType<typeof setInterval> | null = null
@@ -20,11 +20,11 @@ const remaining = computed(() => Math.max(0, cards.value.length - 1))
 const laterPending = ref(false)
 
 async function handleLater() {
-  if (!head.value || remaining.value === 0 || laterPending.value)
+  if (!head.value || laterPending.value)
     return
   laterPending.value = true
   try {
-    await answerLater(head.value.id)
+    await parkForLater(head.value.id)
   }
   finally {
     laterPending.value = false
@@ -42,8 +42,8 @@ async function handleLater() {
     </div>
     <div class="flex items-center gap-2 flex-shrink-0">
       <span>{{ remaining > 0 ? `后面还有 ${remaining} 张` : '只剩这一张' }}</span>
-      <n-button size="tiny" secondary :disabled="remaining === 0 || laterPending" @click="handleLater">
-        稍后
+      <n-button size="tiny" secondary :disabled="laterPending" title="先放进托盘「待会处理」，agent 继续等；在托盘里点它回来" @click="handleLater">
+        待会处理
       </n-button>
     </div>
   </div>
