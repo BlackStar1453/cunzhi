@@ -15,7 +15,7 @@ fork 自 `imhuso/cunzhi`（remote `imhuso`），自己的仓库是 `origin`。�
 ## 规则
 
 - 自己的改动尽量放进独立模块（如 `src/rust/queue/`），少改上游文件，方便以后合 `imhuso/main`。
-- 用词按 `CONTEXT.md`：提问 / 卡片 / 卡片队列 / 提问窗口 / 稍后。
+- 用词按 `CONTEXT.md`：提问 / 卡片 / 卡片队列 / 提问窗口 / 待会处理。
 - 提问窗口是常驻进程：跨卡片的异步产物（事件、同步、监听）一律带卡片编号，只认当前卡片的（ADR-0001、lessons 第二节）。
 - 新增 Tauri 命令要加进 `app/builder.rs` 的 `generate_handler!`，漏了不报编译错，只会运行时 `not found`；用脚本批量改代码时，每处替换都要断言命中。
 - `等一下 --mcp-request` 是兼容入口：还没重启的旧会话靠它把提问转交提问窗口（回答按原格式打到 stdout）；纯 Telegram 模式、Windows、提问窗口起不来时它才自己弹窗。改它要保住这两条。
