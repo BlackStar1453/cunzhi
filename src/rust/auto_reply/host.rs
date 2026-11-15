@@ -89,6 +89,10 @@ pub fn handle_menu_event(app: &AppHandle, id: &str) -> bool {
         if let Err(e) = store::save(&config) {
             log::warn!("保存无人值守配置失败: {e}");
         }
+        // 原生勾选项点一下会自己翻转（点已选中的会变成未选），强制按配置重画
+        if let Some(menu) = app.try_state::<AutoReplyMenu>() {
+            *menu.shown.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
         tick(&app);
     });
     true

@@ -435,3 +435,32 @@ async fn timeout_answers_are_reported_to_the_logger() {
     reply(asking.await.unwrap());
     assert_eq!(*logged.lock().unwrap(), ["a:Some(\"好（推荐）\")"]);
 }
+
+#[tokio::test]
+async fn draft_left_on_a_parked_card_does_not_block_it_forever() {
+    let f = start_host().await;
+    let asking = spawn_ask_req(&f.path, req_with("a", &["好（推荐）"]));
+    wait_until(|| ids(&f.host) == ["a"]).await;
+    let c = cfg(Mode::Timeout, 60);
+
+    f.host.set_draft("a", true); // 打了字，没发
+    f.host.park("a"); // 卡片卸载，前端不会再报「清空」
+    f.host.resume("a");
+    assert_eq!(f.host.auto_answer_due(now() + 61 * MIN, &c), 1);
+    reply(asking.await.unwrap());
+}
+
+#[tokio::test]
+async fn draft_only_counts_while_the_card_is_head() {
+    let f = start_host().await;
+    let a = spawn_ask_req(&f.path, req_with("a", &["好（推荐）"]));
+    wait_until(|| ids(&f.host) == ["a"]).await;
+    let b = spawn_ask_req(&f.path, req_with("b", &["好（推荐）"]));
+    wait_until(|| ids(&f.host) == ["a", "b"]).await;
+    f.host.set_draft("a", true);
+    f.host.park("b");
+    f.host.resume("b"); // b 回到队首，a 的输入框已卸载
+    assert_eq!(f.host.auto_answer_due(now() + 61 * MIN, &cfg(Mode::Timeout, 60)), 2);
+    reply(a.await.unwrap());
+    reply(b.await.unwrap());
+}

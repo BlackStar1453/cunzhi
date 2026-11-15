@@ -172,7 +172,11 @@ impl QueueHost {
 
     /// 待会处理：移出队列，提问方继续等。返回是否移动了。
     pub fn park(&self, id: &str) -> bool {
-        self.mutate(|inner| inner.queue.park(id))
+        self.mutate(|inner| {
+            // 卡片卸载后前端不会再报「清空」，这里先清掉
+            inner.drafts.remove(id);
+            inner.queue.park(id)
+        })
     }
 
     /// 把待会处理的卡片放回队首。返回是否移动了。
@@ -219,11 +223,12 @@ impl QueueHost {
         let limit_ms = i64::from(config.timeout_minutes) * 60_000;
         let due: Vec<Card> = {
             let inner = self.inner.lock().unwrap();
-            inner
-                .queue
-                .snapshot()
+            let snapshot = inner.queue.snapshot();
+            // 只有队首显示着输入框；不是队首的卡片，留下的输入标记不算
+            let head = snapshot.first().map(|c| c.id.clone());
+            snapshot
                 .into_iter()
-                .filter(|card| !inner.drafts.contains(&card.id))
+                .filter(|card| !(Some(&card.id) == head.as_ref() && inner.drafts.contains(&card.id)))
                 .filter(|card| {
                     let start = inner.clock.get(&card.id).copied().unwrap_or(card.enqueued_at_ms);
                     config.mode == Mode::Full || now_ms - start >= limit_ms

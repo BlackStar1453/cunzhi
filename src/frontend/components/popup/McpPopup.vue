@@ -96,7 +96,7 @@ watch(hasDraft, (draft) => {
   const id = props.request?.id
   if (isHost.value && id)
     invoke('queue_set_draft', { id, hasDraft: draft }).catch(() => {})
-})
+}, { immediate: true })
 
 // 获取输入组件的状态文本
 const inputStatusText = computed(() => {

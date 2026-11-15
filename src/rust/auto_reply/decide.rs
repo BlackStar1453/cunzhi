@@ -52,8 +52,11 @@ pub fn decide(request: &serde_json::Value, reason: Reason) -> AutoAnswer {
 
     let has_execute = options.iter().any(|o| o.trim().starts_with("执行"));
     let cancel = options.iter().find(|o| is_cancel_like(o)).cloned();
-    let dangerous = (has_execute && cancel.is_some()) || has_danger_word(message);
     let recommended = options.first().filter(|o| is_recommended(o)).cloned();
+    // 推荐项本身危险（「执行…」或带危险词）：任何情况下都不选它
+    let recommended_is_dangerous =
+        recommended.as_deref().is_some_and(|r| has_danger_word(r) || r.trim().starts_with("执行"));
+    let dangerous = (has_execute && cancel.is_some()) || has_danger_word(message) || recommended_is_dangerous;
 
     let why = match reason {
         Reason::Timeout { minutes } => format!("用户 {minutes} 分钟内没有回复这张卡片。"),
@@ -68,7 +71,7 @@ pub fn decide(request: &serde_json::Value, reason: Reason) -> AutoAnswer {
                 );
                 (Some(c), what)
             }
-            (None, Some(r)) if !has_danger_word(&r) && !r.trim().starts_with("执行") => {
+            (None, Some(r)) if !recommended_is_dangerous => {
                 let what = format!(
                     "已按卡片上的推荐项回答（「{r}」），请按你推荐的方案继续。卡片提到了危险操作，这个回答不代表同意执行它们。"
                 );
@@ -145,6 +148,10 @@ mod tests {
             ("要 push 吗？", &["执行（推荐）"], None),
             // 危险词只是被提到、推荐项本身无害（例如盘问卡）→ 仍按推荐
             ("Q4 危险卡（push）怎么处理？", &["全部按推荐（推荐）", "我逐条答"], Some("全部按推荐（推荐）")),
+            // 危险在选项里、消息里没有：推荐项本身危险也不选
+            ("下一步？", &["部署到生产（推荐）", "先本地看看"], None),
+            ("将运行迁移", &["执行（推荐）", "再等等"], None),
+            ("下一步？", &["push 到 origin（推荐）", "取消"], Some("取消")),
         ];
         for (message, options, want) in cases {
             let got = decide(&ask(message, options), T);
@@ -192,5 +199,14 @@ mod tests {
         assert_eq!(v["selected_options"], json!(["A（推荐）"]));
         assert_eq!(v["user_input"], "说明");
         assert_eq!(v["metadata"]["request_id"], "x");
+    }
+
+    #[test]
+    fn agent_sees_selected_option_and_prefix_through_mcp_parsing() {
+        let answer = decide(&ask("选哪个？", &["A（推荐）", "B"]), T);
+        let contents = crate::mcp::handlers::response::parse_mcp_response(&to_response(&answer, Some("x".into())).to_string()).unwrap();
+        let text = serde_json::to_string(&contents).unwrap();
+        assert!(text.contains("选择的选项: A（推荐）"), "{text}");
+        assert!(text.contains(PREFIX), "{text}");
     }
 }
