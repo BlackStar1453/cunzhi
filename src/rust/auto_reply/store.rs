@@ -77,6 +77,13 @@ pub fn save_to(dir: &Path, config: &AutoReplyConfig) -> io::Result<()> {
     std::fs::rename(&tmp, config_path(dir))
 }
 
+/// 只改分钟数：先从磁盘重读，不盖掉托盘里刚切的模式。
+pub fn set_timeout_in(dir: &Path, minutes: u32) -> io::Result<AutoReplyConfig> {
+    let config = AutoReplyConfig { timeout_minutes: minutes, ..load_from(dir) }.normalized();
+    save_to(dir, &config)?;
+    Ok(config)
+}
+
 pub fn load() -> AutoReplyConfig {
     load_from(&dir())
 }
@@ -128,6 +135,15 @@ mod tests {
         assert_eq!(load_from(&sub), AutoReplyConfig { mode: Mode::Timeout, timeout_minutes: 1440 });
         std::fs::write(config_path(&sub), r#"{"mode":"timeout"}"#).unwrap();
         assert_eq!(load_from(&sub).timeout_minutes, 60);
+    }
+
+    #[test]
+    fn set_timeout_keeps_mode_chosen_elsewhere() {
+        let d = tempfile::tempdir().unwrap();
+        save_to(d.path(), &AutoReplyConfig { mode: Mode::Full, timeout_minutes: 60 }).unwrap();
+        let saved = set_timeout_in(d.path(), 30).unwrap();
+        assert_eq!(saved, AutoReplyConfig { mode: Mode::Full, timeout_minutes: 30 });
+        assert_eq!(load_from(d.path()), saved);
     }
 
     #[test]

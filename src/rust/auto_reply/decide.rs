@@ -21,12 +21,12 @@ pub const PREFIX: &str = "【自动回复，非用户本人】";
 
 /// 消息或选项里出现这些词就当危险卡片（小写比较）。宁可多判：多判只是不替用户选。
 const DANGER_WORDS: &[&str] = &[
-    "push", "强推", "force", "reset --hard", "branch -d", "clean -f", "checkout .", "rm -rf",
-    "删除", "删掉", "drop ", "部署", "deploy", "上线",
+    "push", "强推", "force", "reset --hard", "硬重置", "branch -d", "删分支", "git clean", "clean -f",
+    "checkout .", "丢弃", "rm -rf", "删除", "删掉", "drop ", "部署", "deploy", "上线",
 ];
 
 /// 取消类选项的开头。
-const CANCEL_PREFIXES: &[&str] = &["取消", "不执行", "不要", "否", "跳过", "cancel"];
+const CANCEL_PREFIXES: &[&str] = &["取消", "不执行", "不要", "否", "跳过", "再看看", "再等", "先不", "暂不", "cancel"];
 
 fn has_danger_word(text: &str) -> bool {
     let lower = text.to_lowercase();
@@ -64,22 +64,16 @@ pub fn decide(request: &serde_json::Value, reason: Reason) -> AutoAnswer {
     };
 
     let (selected, what) = if dangerous {
-        match (cancel, recommended) {
-            (Some(c), _) => {
+        match cancel {
+            Some(c) => {
                 let what = format!(
                     "这张卡片涉及危险操作（push / 删除 / 部署等），自动回复不会同意执行，已选「{c}」。请跳过这一步，继续做其它工作，并在最终汇报里列出这一步等用户本人确认。"
                 );
                 (Some(c), what)
             }
-            (None, Some(r)) if !recommended_is_dangerous => {
-                let what = format!(
-                    "已按卡片上的推荐项回答（「{r}」），请按你推荐的方案继续。卡片提到了危险操作，这个回答不代表同意执行它们。"
-                );
-                (Some(r), what)
-            }
-            _ => (
+            None => (
                 None,
-                "这张卡片涉及危险操作（push / 删除 / 部署等），自动回复不会同意执行，没有选任何项。请跳过这一步，继续做其它工作，并在最终汇报里列出这一步等用户本人确认。".to_string(),
+                "这张卡片涉及危险操作（push / 删除 / 部署等），自动回复不替用户选，没有选任何项。请只按你的推荐方案做不危险的部分，危险步骤跳过，并在最终汇报里列出等用户本人确认。".to_string(),
             ),
         }
     } else if let Some(r) = recommended {
@@ -93,6 +87,14 @@ pub fn decide(request: &serde_json::Value, reason: Reason) -> AutoAnswer {
         "{PREFIX}{why}{what}\n\n注意：这不是用户本人的同意，不能当作对 push、部署、删除等操作的确认。需要用户拍板的事请记下，留到用户回来时汇报。"
     );
     AutoAnswer { selected, text }
+}
+
+/// 决定回答什么，并给出写回提问方的那一行。
+pub fn respond(request: &serde_json::Value, reason: Reason) -> (AutoAnswer, String) {
+    let answer = decide(request, reason);
+    let id = request.get("id").and_then(|v| v.as_str()).map(str::to_string);
+    let line = to_response(&answer, id).to_string();
+    (answer, line)
 }
 
 /// 写回提问方的一行内容，和前端回答的格式相同，`metadata.source = "auto_reply"`。
@@ -144,14 +146,20 @@ mod tests {
             ("部署到生产？", &["部署（推荐）", "取消"], Some("取消")),
             ("强推覆盖远端？", &["好（推荐）", "否"], Some("否")),
             // 危险词 + 没有取消类选项 + 推荐项本身也危险 → 不选
-            ("要 push 吗？", &["push（推荐）", "再等等"], None),
+            ("要 push 吗？", &["push（推荐）", "再等等"], Some("再等等")),
+            ("要 push 吗？", &["push（推荐）", "好的"], None),
             ("要 push 吗？", &["执行（推荐）"], None),
-            // 危险词只是被提到、推荐项本身无害（例如盘问卡）→ 仍按推荐
-            ("Q4 危险卡（push）怎么处理？", &["全部按推荐（推荐）", "我逐条答"], Some("全部按推荐（推荐）")),
+            // 消息提到危险词、没有取消类选项 → 宁可不选（ADR-0006 规则 1）
+            ("Q4 危险卡（push）怎么处理？", &["全部按推荐（推荐）", "我逐条答"], None),
             // 危险在选项里、消息里没有：推荐项本身危险也不选
             ("下一步？", &["部署到生产（推荐）", "先本地看看"], None),
-            ("将运行迁移", &["执行（推荐）", "再等等"], None),
+            ("将运行迁移", &["执行（推荐）", "再等等"], Some("再等等")),
+            ("将运行迁移", &["执行（推荐）", "好的"], None),
             ("下一步？", &["push 到 origin（推荐）", "取消"], Some("取消")),
+            ("丢弃改动？", &["好（推荐）", "再看看"], Some("再看看")),
+            ("要硬重置到上个提交吗？", &["好（推荐）", "以后"], None),
+            ("删分支 feature/x？", &["好（推荐）", "以后"], None),
+            ("跑 git clean 吗？", &["好（推荐）", "以后"], None),
         ];
         for (message, options, want) in cases {
             let got = decide(&ask(message, options), T);

@@ -161,11 +161,10 @@ pub fn auto_reply_get_config() -> AutoReplyConfig {
     store::load()
 }
 
+/// 设置页只改分钟数（模式在托盘切，ADR-0006）。
 #[tauri::command]
-pub fn auto_reply_set_config(config: AutoReplyConfig) -> Result<AutoReplyConfig, String> {
-    let config = config.normalized();
-    store::save(&config).map_err(|e| format!("保存无人值守配置失败: {e}"))?;
-    Ok(config)
+pub fn auto_reply_set_timeout(minutes: u32) -> Result<AutoReplyConfig, String> {
+    store::set_timeout_in(&store::dir(), minutes).map_err(|e| format!("保存无人值守配置失败: {e}"))
 }
 
 /// 卡片输入框里有没有没发出的内容（文字、勾选、图片）。

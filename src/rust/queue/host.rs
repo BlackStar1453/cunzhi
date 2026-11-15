@@ -29,6 +29,8 @@ struct Inner {
     clock: HashMap<String, i64>,
     /// 输入框里有没发出内容的卡片，不自动回复。
     drafts: HashSet<String>,
+    /// 用户从待会处理点回来的卡片：想自己答，全权模式不代答（超时照常计时）。
+    user_held: HashSet<String>,
 }
 
 impl Inner {
@@ -36,6 +38,7 @@ impl Inner {
         self.queue.remove(id);
         self.clock.remove(id);
         self.drafts.remove(id);
+        self.user_held.remove(id);
     }
 }
 
@@ -96,8 +99,7 @@ impl QueueHost {
         let card = Card { id: id.clone(), request, enqueued_at_ms: now };
         if (self.policy)().mode == Mode::Full {
             // 全权：不进队列、不弹窗，直接回复
-            let answer = auto_reply::decide(&card.request, Reason::Full);
-            let response = auto_reply::decide::to_response(&answer, Some(id.clone())).to_string();
+            let (answer, response) = auto_reply::decide::respond(&card.request, Reason::Full);
             if write.write_all(format!("{response}\n").as_bytes()).await.is_ok() {
                 let _ = write.shutdown().await;
                 (self.on_auto)(&card, &answer);
@@ -186,6 +188,7 @@ impl QueueHost {
             let moved = inner.queue.resume(id);
             if moved {
                 inner.clock.insert(id.to_string(), now);
+                inner.user_held.insert(id.to_string());
             }
             moved
         })
@@ -193,15 +196,20 @@ impl QueueHost {
 
     /// 前端报告输入框里有没有没发出的内容；清空时重新计时（ADR-0006）。
     pub fn set_draft(&self, id: &str, has_draft: bool) {
-        let now = chrono::Utc::now().timestamp_millis();
+        self.set_draft_at(id, has_draft, chrono::Utc::now().timestamp_millis());
+    }
+
+    /// 开始输入、清空输入都从 now_ms 重新计时：卡片之后被挤下队首、输入丢了，
+    /// 也不会在用户刚答过一半时立刻被代答。
+    pub fn set_draft_at(&self, id: &str, has_draft: bool, now_ms: i64) {
         let mut inner = self.inner.lock().unwrap();
         if !inner.waiters.contains_key(id) {
             return;
         }
-        if has_draft {
-            inner.drafts.insert(id.to_string());
-        } else if inner.drafts.remove(id) {
-            inner.clock.insert(id.to_string(), now);
+        let changed = if has_draft { inner.drafts.insert(id.to_string()) } else { inner.drafts.remove(id) };
+        if changed {
+            let start = inner.clock.entry(id.to_string()).or_insert(now_ms);
+            *start = (*start).max(now_ms);
         }
     }
 
@@ -229,6 +237,7 @@ impl QueueHost {
             snapshot
                 .into_iter()
                 .filter(|card| !(Some(&card.id) == head.as_ref() && inner.drafts.contains(&card.id)))
+                .filter(|card| !(config.mode == Mode::Full && inner.user_held.contains(&card.id)))
                 .filter(|card| {
                     let start = inner.clock.get(&card.id).copied().unwrap_or(card.enqueued_at_ms);
                     config.mode == Mode::Full || now_ms - start >= limit_ms
@@ -237,8 +246,7 @@ impl QueueHost {
         };
         let mut answered = 0;
         for card in due {
-            let answer = auto_reply::decide(&card.request, reason);
-            let response = auto_reply::decide::to_response(&answer, Some(card.id.clone())).to_string();
+            let (answer, response) = auto_reply::decide::respond(&card.request, reason);
             if self.answer(&card.id, response) {
                 (self.on_auto)(&card, &answer);
                 answered += 1;
@@ -253,6 +261,7 @@ impl QueueHost {
             inner.waiters.clear();
             inner.clock.clear();
             inner.drafts.clear();
+            inner.user_held.clear();
             inner.queue = CardQueue::new();
         });
     }

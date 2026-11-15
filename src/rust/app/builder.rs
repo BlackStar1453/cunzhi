@@ -137,7 +137,7 @@ pub fn build_tauri_app() -> Builder<tauri::Wry> {
             #[cfg(unix)]
             crate::auto_reply::host::auto_reply_get_config,
             #[cfg(unix)]
-            crate::auto_reply::host::auto_reply_set_config,
+            crate::auto_reply::host::auto_reply_set_timeout,
             #[cfg(unix)]
             crate::auto_reply::host::queue_set_draft,
 

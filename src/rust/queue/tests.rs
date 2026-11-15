@@ -464,3 +464,38 @@ async fn draft_only_counts_while_the_card_is_head() {
     reply(a.await.unwrap());
     reply(b.await.unwrap());
 }
+
+#[tokio::test]
+async fn starting_to_type_also_restarts_the_clock() {
+    let f = start_host().await;
+    let asking = spawn_ask_req(&f.path, req_with("a", &["好（推荐）"]));
+    wait_until(|| ids(&f.host) == ["a"]).await;
+    let b = spawn_ask_req(&f.path, req_with("p", &["好（推荐）"]));
+    wait_until(|| ids(&f.host) == ["a", "p"]).await;
+    f.host.park("p");
+    let c = cfg(Mode::Timeout, 60);
+    // 第 0 分钟入队；第 50 分钟开始打字 → 起点移到第 50 分钟
+    f.host.set_draft_at("a", true, now() + 50 * MIN);
+    f.host.resume("p"); // p 回到队首，a 被挤下（输入标记不再算数）
+    assert_eq!(f.host.auto_answer_due(now() + 61 * MIN, &c), 1, "只有 p 到期；a 从打字起才 11 分钟");
+    reply(b.await.unwrap());
+    // a 回到队首、输入标记还在：不代答；前端重建输入框（空的）会报「清空」，从那时重新计时
+    assert_eq!(f.host.auto_answer_due(now() + 111 * MIN, &c), 0);
+    f.host.set_draft_at("a", false, now() + 70 * MIN);
+    assert_eq!(f.host.auto_answer_due(now() + 129 * MIN, &c), 0);
+    assert_eq!(f.host.auto_answer_due(now() + 131 * MIN, &c), 1);
+    reply(asking.await.unwrap());
+}
+
+#[tokio::test]
+async fn full_mode_leaves_a_card_the_user_brought_back() {
+    let f = start_host().await;
+    let asking = spawn_ask_req(&f.path, req_with("a", &["好（推荐）"]));
+    wait_until(|| ids(&f.host) == ["a"]).await;
+    f.host.park("a");
+    f.host.resume("a"); // 用户特意点回来，想自己答
+    assert_eq!(f.host.auto_answer_due(now(), &cfg(Mode::Full, 60)), 0);
+    // 超时模式照常计时
+    assert_eq!(f.host.auto_answer_due(now() + 61 * MIN, &cfg(Mode::Timeout, 60)), 1);
+    reply(asking.await.unwrap());
+}
