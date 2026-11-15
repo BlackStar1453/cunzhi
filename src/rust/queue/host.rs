@@ -213,9 +213,11 @@ impl QueueHost {
         }
     }
 
-    /// 切换无人值守模式时调用：队列里的卡片从 now 重新计时。
-    pub fn reset_clocks(&self, now_ms: i64) {
+    /// 切换无人值守模式时调用：队列里的卡片从 now 重新计时；
+    /// 「点回来想自己答」只管到下次换模式（之后切到全权照样代答，Q6）。
+    pub fn mode_changed(&self, now_ms: i64) {
         let mut inner = self.inner.lock().unwrap();
+        inner.user_held.clear();
         for value in inner.clock.values_mut() {
             *value = (*value).max(now_ms);
         }

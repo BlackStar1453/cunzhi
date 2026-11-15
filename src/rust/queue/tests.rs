@@ -378,7 +378,7 @@ async fn reset_clocks_restarts_waiting_for_cards_already_in_queue() {
     wait_until(|| ids(&f.host) == ["a"]).await;
     let c = cfg(Mode::Timeout, 60);
 
-    f.host.reset_clocks(now() + 100 * MIN);
+    f.host.mode_changed(now() + 100 * MIN);
     assert_eq!(f.host.auto_answer_due(now() + 120 * MIN, &c), 0);
     assert_eq!(f.host.auto_answer_due(now() + 161 * MIN, &c), 1);
     reply(asking.await.unwrap());
@@ -497,5 +497,17 @@ async fn full_mode_leaves_a_card_the_user_brought_back() {
     assert_eq!(f.host.auto_answer_due(now(), &cfg(Mode::Full, 60)), 0);
     // 超时模式照常计时
     assert_eq!(f.host.auto_answer_due(now() + 61 * MIN, &cfg(Mode::Timeout, 60)), 1);
+    reply(asking.await.unwrap());
+}
+
+#[tokio::test]
+async fn switching_to_full_later_still_answers_a_card_brought_back_earlier() {
+    let f = start_host().await;
+    let asking = spawn_ask_req(&f.path, req_with("a", &["好（推荐）"]));
+    wait_until(|| ids(&f.host) == ["a"]).await;
+    f.host.park("a");
+    f.host.resume("a"); // 一直等模式下点回来，之后人走了
+    f.host.mode_changed(now()); // 切到全权
+    assert_eq!(f.host.auto_answer_due(now(), &cfg(Mode::Full, 60)), 1);
     reply(asking.await.unwrap());
 }

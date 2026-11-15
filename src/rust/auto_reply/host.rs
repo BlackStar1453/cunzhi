@@ -134,7 +134,7 @@ fn tick(app: &AppHandle) {
         let mut last = LAST_MODE.lock().unwrap_or_else(|e| e.into_inner());
         if last.is_some_and(|m| m != config.mode) {
             // 换了模式：队列里的卡片从现在重新计时
-            host.reset_clocks(now);
+            host.mode_changed(now);
         }
         *last = Some(config.mode);
     }
