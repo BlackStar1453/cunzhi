@@ -4,6 +4,7 @@ import { listen } from '@tauri-apps/api/event'
 import { useMessage } from 'naive-ui'
 import { onMounted, onUnmounted, ref } from 'vue'
 import AudioSettings from '../settings/AudioSettings.vue'
+import AutoReplySettings from '../settings/AutoReplySettings.vue'
 import CustomPromptSettings from '../settings/CustomPromptSettings.vue'
 import FontSettings from '../settings/FontSettings.vue'
 import ReplySettings from '../settings/ReplySettings.vue'
@@ -177,6 +178,30 @@ function handleWindowSizeUpdate(size: { width: number, height: number, fixed: bo
         </template>
         <div class="setting-content">
           <ReplySettings />
+        </div>
+      </n-collapse-item>
+
+      <!-- 无人值守（ADR-0006） -->
+      <n-collapse-item name="auto-reply">
+        <template #header>
+          <div class="flex items-center justify-between w-full">
+            <div class="flex items-center">
+              <div class="w-10 h-10 rounded-lg bg-orange-100 dark:bg-orange-900 flex items-center justify-center mr-4">
+                <div class="i-carbon-timer text-lg text-orange-600 dark:text-orange-400" />
+              </div>
+              <div>
+                <div class="text-lg font-medium tracking-tight mb-1">
+                  无人值守
+                </div>
+                <div class="text-sm opacity-60 font-normal">
+                  你不在时，卡片超时或直接按推荐自动回复
+                </div>
+              </div>
+            </div>
+          </div>
+        </template>
+        <div class="setting-content">
+          <AutoReplySettings />
         </div>
       </n-collapse-item>
 

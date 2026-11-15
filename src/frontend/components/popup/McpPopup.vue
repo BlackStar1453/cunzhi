@@ -90,6 +90,14 @@ const canSubmit = computed(() => {
   return userInput.value.trim().length > 0 || draggedImages.value.length > 0
 })
 
+// 无人值守（ADR-0006）：输入框里有没发出的内容（文字、勾选、图片）时，告诉提问窗口别自动回复
+const hasDraft = computed(() => selectedOptions.value.length > 0 || userInput.value.trim().length > 0 || draggedImages.value.length > 0)
+watch(hasDraft, (draft) => {
+  const id = props.request?.id
+  if (isHost.value && id)
+    invoke('queue_set_draft', { id, hasDraft: draft }).catch(() => {})
+})
+
 // 获取输入组件的状态文本
 const inputStatusText = computed(() => {
   return inputRef.value?.statusText || '等待输入...'
