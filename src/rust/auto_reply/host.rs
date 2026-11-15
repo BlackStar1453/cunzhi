@@ -170,6 +170,7 @@ pub fn auto_reply_set_timeout(minutes: u32) -> Result<AutoReplyConfig, String> {
 /// 卡片输入框里有没有没发出的内容（文字、勾选、图片）。
 #[tauri::command]
 pub async fn queue_set_draft(app: AppHandle, id: String, has_draft: bool) {
+    log::info!("卡片 {id} 输入框有没发出的内容: {has_draft}");
     if let Some(host) = app.try_state::<QueueHost>() {
         host.set_draft(&id, has_draft);
     }

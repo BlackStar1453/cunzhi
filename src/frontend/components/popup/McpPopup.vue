@@ -90,8 +90,9 @@ const canSubmit = computed(() => {
   return userInput.value.trim().length > 0 || draggedImages.value.length > 0
 })
 
-// 无人值守（ADR-0006）：输入框里有没发出的内容（文字、勾选、图片）时，告诉提问窗口别自动回复
-const hasDraft = computed(() => selectedOptions.value.length > 0 || userInput.value.trim().length > 0 || draggedImages.value.length > 0)
+// 无人值守（ADR-0006）：输入框里有没发出的内容（文字、勾选、图片）时，告诉提问窗口别自动回复。
+// 用 PopupInput 自己的 canSubmit：这里的 userInput 被追加了「上下文追加」开关的文案，开关全关也不为空。
+const hasDraft = computed(() => !!inputRef.value?.canSubmit)
 watch(hasDraft, (draft) => {
   const id = props.request?.id
   if (isHost.value && id)
