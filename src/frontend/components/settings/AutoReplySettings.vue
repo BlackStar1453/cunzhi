@@ -28,6 +28,15 @@ async function loadConfig() {
   }
 }
 
+// 改完 0.5 秒自动保存：只靠失焦保存时，点 +/- 或直接关窗口都不会存
+let saveTimer: ReturnType<typeof setTimeout> | undefined
+function scheduleSave(value: number | null) {
+  if (value == null)
+    return
+  clearTimeout(saveTimer)
+  saveTimer = setTimeout(saveMinutes, 500)
+}
+
 async function saveMinutes() {
   try {
     config.value = await invoke<AutoReplyConfig>('auto_reply_set_timeout', { minutes: config.value.timeout_minutes })
@@ -72,7 +81,7 @@ onMounted(loadConfig)
       <n-input-number
         v-model:value="config.timeout_minutes"
         :min="1" :max="1440" size="small" style="width: 120px"
-        @blur="saveMinutes"
+        @update:value="scheduleSave"
       />
     </div>
 
