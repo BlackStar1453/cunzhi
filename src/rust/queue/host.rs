@@ -1,6 +1,7 @@
 //! 提问窗口一侧：在 Unix socket 上收提问、排队，回答后按原连接送回。
 use super::{Card, CardQueue};
-use std::collections::HashMap;
+use crate::auto_reply::{self, AutoAnswer, AutoReplyConfig, Mode, Reason};
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
@@ -17,11 +18,25 @@ pub struct QueueChange {
 }
 
 type Notify = Arc<dyn Fn(QueueChange) + Send + Sync>;
+type Policy = Arc<dyn Fn() -> AutoReplyConfig + Send + Sync>;
+type OnAuto = Arc<dyn Fn(&Card, &AutoAnswer) + Send + Sync>;
 
 #[derive(Default)]
 struct Inner {
     queue: CardQueue,
     waiters: HashMap<String, oneshot::Sender<String>>,
+    /// 无人值守的计时起点：入队、放回队首、切换模式、输入清空中最晚的（ADR-0006）。
+    clock: HashMap<String, i64>,
+    /// 输入框里有没发出内容的卡片，不自动回复。
+    drafts: HashSet<String>,
+}
+
+impl Inner {
+    fn forget(&mut self, id: &str) {
+        self.queue.remove(id);
+        self.clock.remove(id);
+        self.drafts.remove(id);
+    }
 }
 
 #[derive(Clone)]
@@ -30,11 +45,32 @@ pub struct QueueHost {
     notify: Notify,
     /// 通知串行发出，并记住上次通知的队首；每次都读最新队列，晚到的通知也不会带旧状态
     notified_head: Arc<Mutex<Option<String>>>,
+    /// 每次提问时读无人值守配置（全权时不进队列）。
+    policy: Policy,
+    /// 每次自动回复后调用（写自动回复记录）。
+    on_auto: OnAuto,
 }
 
 impl QueueHost {
     pub fn new(notify: impl Fn(QueueChange) + Send + Sync + 'static) -> Self {
-        Self { inner: Arc::default(), notify: Arc::new(notify), notified_head: Arc::default() }
+        Self {
+            inner: Arc::default(),
+            notify: Arc::new(notify),
+            notified_head: Arc::default(),
+            policy: Arc::new(AutoReplyConfig::default),
+            on_auto: Arc::new(|_, _| {}),
+        }
+    }
+
+    /// 接上无人值守：policy 读配置，on_auto 在每次自动回复后调用。
+    pub fn with_auto_reply(
+        mut self,
+        policy: impl Fn() -> AutoReplyConfig + Send + Sync + 'static,
+        on_auto: impl Fn(&Card, &AutoAnswer) + Send + Sync + 'static,
+    ) -> Self {
+        self.policy = Arc::new(policy);
+        self.on_auto = Arc::new(on_auto);
+        self
     }
 
     /// 持续接收提问，直到 listener 出错。
@@ -56,10 +92,23 @@ impl QueueHost {
         let Ok(request) = serde_json::from_str::<serde_json::Value>(&line) else { return };
         let Some(id) = request.get("id").and_then(|v| v.as_str()).map(str::to_string) else { return };
 
+        let now = chrono::Utc::now().timestamp_millis();
+        let card = Card { id: id.clone(), request, enqueued_at_ms: now };
+        if (self.policy)().mode == Mode::Full {
+            // 全权：不进队列、不弹窗，直接回复
+            let answer = auto_reply::decide(&card.request, Reason::Full);
+            let response = auto_reply::decide::to_response(&answer, Some(id.clone())).to_string();
+            if write.write_all(format!("{response}\n").as_bytes()).await.is_ok() {
+                let _ = write.shutdown().await;
+                (self.on_auto)(&card, &answer);
+            }
+            return;
+        }
+
         let (tx, rx) = oneshot::channel();
-        let card = Card { id: id.clone(), request, enqueued_at_ms: chrono::Utc::now().timestamp_millis() };
         self.mutate(|inner| {
             inner.waiters.insert(id.clone(), tx);
+            inner.clock.insert(id.clone(), now);
             inner.queue.push(card);
         });
 
@@ -75,7 +124,7 @@ impl QueueHost {
             _ = reader.read_line(&mut rest) => {
                 self.mutate(|inner| {
                     inner.waiters.remove(&id);
-                    inner.queue.remove(&id);
+                    inner.forget(&id);
                 });
             }
         }
@@ -111,7 +160,7 @@ impl QueueHost {
             return false;
         }
         let waiter = self.mutate(|inner| {
-            inner.queue.remove(id);
+            inner.forget(id);
             inner.waiters.remove(id)
         });
         waiter.map_or(false, |tx| tx.send(response).is_ok())
@@ -128,13 +177,77 @@ impl QueueHost {
 
     /// 把待会处理的卡片放回队首。返回是否移动了。
     pub fn resume(&self, id: &str) -> bool {
-        self.mutate(|inner| inner.queue.resume(id))
+        let now = chrono::Utc::now().timestamp_millis();
+        self.mutate(|inner| {
+            let moved = inner.queue.resume(id);
+            if moved {
+                inner.clock.insert(id.to_string(), now);
+            }
+            moved
+        })
+    }
+
+    /// 前端报告输入框里有没有没发出的内容；清空时重新计时（ADR-0006）。
+    pub fn set_draft(&self, id: &str, has_draft: bool) {
+        let now = chrono::Utc::now().timestamp_millis();
+        let mut inner = self.inner.lock().unwrap();
+        if !inner.waiters.contains_key(id) {
+            return;
+        }
+        if has_draft {
+            inner.drafts.insert(id.to_string());
+        } else if inner.drafts.remove(id) {
+            inner.clock.insert(id.to_string(), now);
+        }
+    }
+
+    /// 切换无人值守模式时调用：队列里的卡片从 now 重新计时。
+    pub fn reset_clocks(&self, now_ms: i64) {
+        let mut inner = self.inner.lock().unwrap();
+        for value in inner.clock.values_mut() {
+            *value = (*value).max(now_ms);
+        }
+    }
+
+    /// 按配置自动回复到期的卡片（只看卡片队列，不看待会处理的），返回回复了几张。
+    pub fn auto_answer_due(&self, now_ms: i64, config: &AutoReplyConfig) -> usize {
+        let reason = match config.mode {
+            Mode::Wait => return 0,
+            Mode::Timeout => Reason::Timeout { minutes: config.timeout_minutes },
+            Mode::Full => Reason::Full,
+        };
+        let limit_ms = i64::from(config.timeout_minutes) * 60_000;
+        let due: Vec<Card> = {
+            let inner = self.inner.lock().unwrap();
+            inner
+                .queue
+                .snapshot()
+                .into_iter()
+                .filter(|card| !inner.drafts.contains(&card.id))
+                .filter(|card| {
+                    let start = inner.clock.get(&card.id).copied().unwrap_or(card.enqueued_at_ms);
+                    config.mode == Mode::Full || now_ms - start >= limit_ms
+                })
+                .collect()
+        };
+        let mut answered = 0;
+        for card in due {
+            let answer = auto_reply::decide(&card.request, reason);
+            let response = auto_reply::decide::to_response(&answer, Some(card.id.clone())).to_string();
+            if self.answer(&card.id, response) {
+                (self.on_auto)(&card, &answer);
+                answered += 1;
+            }
+        }
+        answered
     }
 
     /// 退出前调用：所有还在等的提问方都会收到连接关闭。
     pub fn close_all(&self) {
         self.mutate(|inner| {
             inner.waiters.clear();
+            inner.clock.clear();
+            inner.drafts.clear();
             inner.queue = CardQueue::new();
         });
     }

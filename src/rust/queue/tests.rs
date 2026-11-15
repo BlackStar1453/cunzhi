@@ -285,3 +285,153 @@ async fn cancelling_the_asker_withdraws_its_card() {
     assert!(asking.await.unwrap().is_none());
     assert!(!f.host.answer("a", "\"迟到\"".into()));
 }
+
+// ---- 无人值守（ADR-0006）----
+
+use crate::auto_reply::{AutoReplyConfig, Mode};
+
+const MIN: i64 = 60_000;
+
+fn cfg(mode: Mode, minutes: u32) -> AutoReplyConfig {
+    AutoReplyConfig { mode, timeout_minutes: minutes }
+}
+
+fn now() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+fn req_with(id: &str, options: &[&str]) -> serde_json::Value {
+    serde_json::json!({ "id": id, "message": format!("问题 {id}"), "predefined_options": options })
+}
+
+fn spawn_ask_req(path: &Path, request: serde_json::Value) -> tokio::task::JoinHandle<std::io::Result<Option<String>>> {
+    let path = path.to_path_buf();
+    tokio::spawn(async move { ask(&path, &request).await })
+}
+
+fn reply(answer: std::io::Result<Option<String>>) -> serde_json::Value {
+    serde_json::from_str(&answer.unwrap().expect("应当收到回答")).unwrap()
+}
+
+#[tokio::test]
+async fn timeout_mode_answers_with_recommended_option_after_n_minutes() {
+    let f = start_host().await;
+    let asking = spawn_ask_req(&f.path, req_with("a", &["好（推荐）", "不好"]));
+    wait_until(|| ids(&f.host) == ["a"]).await;
+
+    let c = cfg(Mode::Timeout, 60);
+    assert_eq!(f.host.auto_answer_due(now() + 59 * MIN, &c), 0, "没到时间不回复");
+    assert_eq!(f.host.auto_answer_due(now() + 61 * MIN, &c), 1);
+    let v = reply(asking.await.unwrap());
+    assert_eq!(v["selected_options"], serde_json::json!(["好（推荐）"]));
+    assert_eq!(v["metadata"]["source"], "auto_reply");
+    assert!(f.host.snapshot().is_empty());
+}
+
+#[tokio::test]
+async fn wait_mode_never_auto_answers() {
+    let f = start_host().await;
+    let _asking = spawn_ask_req(&f.path, req_with("a", &["好（推荐）"]));
+    wait_until(|| ids(&f.host) == ["a"]).await;
+    assert_eq!(f.host.auto_answer_due(now() + 10_000 * MIN, &cfg(Mode::Wait, 1)), 0);
+    assert_eq!(ids(&f.host), ["a"]);
+}
+
+#[tokio::test]
+async fn parked_cards_are_not_auto_answered_and_resume_restarts_the_clock() {
+    let f = start_host().await;
+    let asking = spawn_ask_req(&f.path, req_with("a", &["好（推荐）"]));
+    wait_until(|| ids(&f.host) == ["a"]).await;
+    let c = cfg(Mode::Timeout, 60);
+
+    f.host.park("a");
+    assert_eq!(f.host.auto_answer_due(now() + 120 * MIN, &c), 0, "待会处理的卡片不计时");
+    assert_eq!(f.host.auto_answer_due(now() + 120 * MIN, &cfg(Mode::Full, 1)), 0, "全权也不动待会处理的卡片");
+
+    f.host.resume("a");
+    assert_eq!(f.host.auto_answer_due(now() + 30 * MIN, &c), 0, "放回队首后重新计时");
+    assert_eq!(f.host.auto_answer_due(now() + 61 * MIN, &c), 1);
+    reply(asking.await.unwrap());
+}
+
+#[tokio::test]
+async fn unsent_input_blocks_auto_answer_and_clearing_it_restarts_the_clock() {
+    let f = start_host().await;
+    let asking = spawn_ask_req(&f.path, req_with("a", &["好（推荐）"]));
+    wait_until(|| ids(&f.host) == ["a"]).await;
+    let c = cfg(Mode::Timeout, 60);
+
+    f.host.set_draft("a", true);
+    assert_eq!(f.host.auto_answer_due(now() + 120 * MIN, &c), 0, "有没发出的内容不回复");
+    assert_eq!(f.host.auto_answer_due(now() + 120 * MIN, &cfg(Mode::Full, 1)), 0);
+
+    f.host.set_draft("a", false);
+    assert_eq!(f.host.auto_answer_due(now() + 30 * MIN, &c), 0, "清空后重新计时");
+    assert_eq!(f.host.auto_answer_due(now() + 61 * MIN, &c), 1);
+    reply(asking.await.unwrap());
+}
+
+#[tokio::test]
+async fn reset_clocks_restarts_waiting_for_cards_already_in_queue() {
+    let f = start_host().await;
+    let asking = spawn_ask_req(&f.path, req_with("a", &["好（推荐）"]));
+    wait_until(|| ids(&f.host) == ["a"]).await;
+    let c = cfg(Mode::Timeout, 60);
+
+    f.host.reset_clocks(now() + 100 * MIN);
+    assert_eq!(f.host.auto_answer_due(now() + 120 * MIN, &c), 0);
+    assert_eq!(f.host.auto_answer_due(now() + 161 * MIN, &c), 1);
+    reply(asking.await.unwrap());
+}
+
+#[tokio::test]
+async fn switching_to_full_answers_every_queued_card_at_once() {
+    let f = start_host().await;
+    let a = spawn_ask_req(&f.path, req_with("a", &["好（推荐）"]));
+    wait_until(|| ids(&f.host) == ["a"]).await;
+    let b = spawn_ask_req(&f.path, req_with("b", &["执行", "取消"]));
+    wait_until(|| ids(&f.host) == ["a", "b"]).await;
+
+    assert_eq!(f.host.auto_answer_due(now(), &cfg(Mode::Full, 60)), 2);
+    assert_eq!(reply(a.await.unwrap())["selected_options"], serde_json::json!(["好（推荐）"]));
+    assert_eq!(reply(b.await.unwrap())["selected_options"], serde_json::json!(["取消"]));
+}
+
+#[tokio::test]
+async fn full_mode_answers_new_questions_without_queueing_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("q.sock");
+    let changes: Arc<Mutex<Vec<QueueChange>>> = Arc::default();
+    let sink = changes.clone();
+    let logged: Arc<Mutex<Vec<String>>> = Arc::default();
+    let log_sink = logged.clone();
+    let host = QueueHost::new(move |c| sink.lock().unwrap().push(c))
+        .with_auto_reply(|| cfg(Mode::Full, 60), move |card, _| log_sink.lock().unwrap().push(card.id.clone()));
+    let listener = bind_host(&path).await.unwrap().unwrap();
+    let serving = host.clone();
+    tokio::spawn(async move { serving.serve(listener).await });
+
+    let v = reply(spawn_ask_req(&path, req_with("a", &["好（推荐）"])).await.unwrap());
+    assert_eq!(v["metadata"]["source"], "auto_reply");
+    assert_eq!(*logged.lock().unwrap(), ["a"]);
+    assert!(changes.lock().unwrap().iter().all(|c| c.cards.is_empty()), "卡片不进队列、窗口不弹");
+}
+
+#[tokio::test]
+async fn timeout_answers_are_reported_to_the_logger() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("q.sock");
+    let logged: Arc<Mutex<Vec<String>>> = Arc::default();
+    let log_sink = logged.clone();
+    let host = QueueHost::new(|_| {}).with_auto_reply(AutoReplyConfig::default, move |card, answer| {
+        log_sink.lock().unwrap().push(format!("{}:{:?}", card.id, answer.selected))
+    });
+    let listener = bind_host(&path).await.unwrap().unwrap();
+    let serving = host.clone();
+    tokio::spawn(async move { serving.serve(listener).await });
+    let asking = spawn_ask_req(&path, req_with("a", &["好（推荐）"]));
+    wait_until(|| host.snapshot().len() == 1).await;
+    assert_eq!(host.auto_answer_due(now() + 61 * MIN, &cfg(Mode::Timeout, 60)), 1);
+    reply(asking.await.unwrap());
+    assert_eq!(*logged.lock().unwrap(), ["a:Some(\"好（推荐）\")"]);
+}
