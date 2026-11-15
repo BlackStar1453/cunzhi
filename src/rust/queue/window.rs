@@ -77,7 +77,9 @@ pub fn setup_question_window(app: &AppHandle) -> tauri::Result<()> {
             let _ = window.set_focus();
         }
     });
+    let host = crate::auto_reply::host::attach(host, app);
     app.manage(host.clone());
+    crate::auto_reply::host::start_ticker(app);
 
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -109,7 +111,8 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let parked = Submenu::with_id(app, PARKED_MENU_ID, parked_menu_text(0), false)?;
     app.manage(ParkedMenu { submenu: parked.clone(), last: std::sync::Mutex::new(Vec::new()) });
     let stash = crate::stash::host::create_menu_item(app)?;
-    let menu = Menu::with_items(app, &[&show, &parked, &stash, &quit])?;
+    let (auto_reply, auto_reply_log) = crate::auto_reply::host::create_menu(app)?;
+    let menu = Menu::with_items(app, &[&show, &parked, &stash, &auto_reply, &auto_reply_log, &quit])?;
     let mut tray = TrayIconBuilder::with_id(TRAY_ID).menu(&menu).tooltip("寸止：没有等你回答的提问");
     if let Some(icon) = app.default_window_icon() {
         tray = tray.icon(icon.clone());
@@ -122,6 +125,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             }
         }
         crate::stash::host::MENU_ID => crate::stash::host::open_window(app),
+        id if crate::auto_reply::host::handle_menu_event(app, id) => {}
         id if id.starts_with(PARKED_ITEM_PREFIX) => {
             // 放回队首：和「退出」一样不在主线程上动队列；队首一换，通知会弹出窗口
             let card_id = id[PARKED_ITEM_PREFIX.len()..].to_string();

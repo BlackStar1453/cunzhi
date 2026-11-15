@@ -134,6 +134,12 @@ pub fn build_tauri_app() -> Builder<tauri::Wry> {
             crate::queue::window::queue_snapshot,
             crate::queue::window::queue_answer,
             crate::queue::window::queue_park,
+            #[cfg(unix)]
+            crate::auto_reply::host::auto_reply_get_config,
+            #[cfg(unix)]
+            crate::auto_reply::host::auto_reply_set_config,
+            #[cfg(unix)]
+            crate::auto_reply::host::queue_set_draft,
 
             // 寄存（ADR-0004）
             #[cfg(unix)]
