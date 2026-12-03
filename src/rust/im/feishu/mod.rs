@@ -2,3 +2,4 @@
 pub mod api;
 pub mod frame;
 pub mod proto;
+pub mod store;
