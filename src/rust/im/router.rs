@@ -8,12 +8,8 @@ use super::channel::{CardView, ImEvent};
 use super::typed;
 use crate::queue::host::Resolution;
 
-/// 一张待答卡片：内容 + 反问时显示的标签（项目名 · 问题开头）。
-#[derive(Debug, Clone, PartialEq)]
-pub struct PendingCard {
-    pub view: CardView,
-    pub label: String,
-}
+/// 一张待答卡片（标签在 `CardView.label`）。
+pub type PendingCard = CardView;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
@@ -57,21 +53,21 @@ pub struct Router {
 
 impl Router {
     pub fn posted_ids(&self) -> Vec<String> {
-        self.posted.iter().map(|c| c.view.id.clone()).collect()
+        self.posted.iter().map(|c| c.id.clone()).collect()
     }
 
     /// 队列变了：`pending` = 卡片队列 + 待会处理的卡片（按到达先后）。
     pub fn on_queue(&mut self, pending: &[PendingCard], resolved: &[(String, Resolution)]) -> Vec<Action> {
         let mut actions = Vec::new();
-        let still = |id: &str| pending.iter().any(|c| c.view.id == id);
-        for gone in self.posted.iter().filter(|c| !still(&c.view.id)) {
-            let why = resolved.iter().find(|(id, _)| *id == gone.view.id).map(|(_, r)| r);
-            actions.push(Action::MarkAnswered { card_id: gone.view.id.clone(), status: status_text(why) });
+        let still = |id: &str| pending.iter().any(|c| c.id == id);
+        for gone in self.posted.iter().filter(|c| !still(&c.id)) {
+            let why = resolved.iter().find(|(id, _)| *id == gone.id).map(|(_, r)| r);
+            actions.push(Action::MarkAnswered { card_id: gone.id.clone(), status: status_text(why) });
         }
-        self.posted.retain(|c| still(&c.view.id));
+        self.posted.retain(|c| still(&c.id));
         for card in pending {
-            if !self.posted.iter().any(|c| c.view.id == card.view.id) {
-                actions.push(Action::Post(card.view.clone()));
+            if !self.posted.iter().any(|c| c.id == card.id) {
+                actions.push(Action::Post(card.clone()));
                 self.posted.push(card.clone());
             }
         }
@@ -79,13 +75,13 @@ impl Router {
     }
 
     fn find(&self, id: &str) -> Option<&PendingCard> {
-        self.posted.iter().find(|c| c.view.id == id)
+        self.posted.iter().find(|c| c.id == id)
     }
 
     /// 用某张卡片的选项解析一段话，生成回答。
     fn answer_text(&self, id: &str, text: &str) -> Vec<Action> {
         match self.find(id) {
-            Some(card) => vec![Action::Answer { card_id: id.to_string(), reply: typed::parse(text, &card.view.options) }],
+            Some(card) => vec![Action::Answer { card_id: id.to_string(), reply: typed::parse(text, &card.options) }],
             None => vec![Action::Notify(CARD_GONE.into())],
         }
     }
@@ -95,7 +91,7 @@ impl Router {
         match event {
             ImEvent::Toggle { card_id, option } => match self.find(card_id) {
                 None => vec![Action::Notify(CARD_GONE.into())],
-                Some(card) if !card.view.options.contains(option) => vec![],
+                Some(card) if !card.options.contains(option) => vec![],
                 Some(_) => vec![Action::Answer {
                     card_id: card_id.clone(),
                     reply: Reply::Send { selected: vec![option.clone()], text: String::new() },
@@ -112,12 +108,12 @@ impl Router {
             ImEvent::Text { card_id: None, text } => match self.posted.len() {
                 0 => vec![Action::Notify(NO_CARDS.into())],
                 1 => {
-                    let id = self.posted[0].view.id.clone();
+                    let id = self.posted[0].id.clone();
                     self.answer_text(&id, text)
                 }
                 _ => {
                     self.held = Some(text.clone());
-                    let candidates = self.posted.iter().map(|c| (c.view.id.clone(), c.label.clone())).collect();
+                    let candidates = self.posted.iter().map(|c| (c.id.clone(), c.label.clone())).collect();
                     vec![Action::AskWhich { text: text.clone(), candidates }]
                 }
             },
@@ -141,13 +137,11 @@ mod tests {
     use super::*;
 
     fn card(id: &str, options: &[&str]) -> PendingCard {
-        PendingCard {
-            view: CardView {
-                id: id.into(),
-                message: format!("问题 {id}"),
-                options: options.iter().map(|s| s.to_string()).collect(),
-                is_markdown: true,
-            },
+        CardView {
+            id: id.into(),
+            message: format!("问题 {id}"),
+            options: options.iter().map(|s| s.to_string()).collect(),
+            is_markdown: true,
             label: format!("proj · 问题 {id}"),
         }
     }
@@ -176,8 +170,8 @@ mod tests {
     fn every_new_card_is_posted_once_in_order() {
         let mut r = Router::default();
         let (a, b) = (card("a", &[]), card("b", &[]));
-        assert_eq!(r.on_queue(&[a.clone()], &[]), vec![Action::Post(a.view.clone())]);
-        assert_eq!(r.on_queue(&[a.clone(), b.clone()], &[]), vec![Action::Post(b.view.clone())]);
+        assert_eq!(r.on_queue(&[a.clone()], &[]), vec![Action::Post(a.clone())]);
+        assert_eq!(r.on_queue(&[a.clone(), b.clone()], &[]), vec![Action::Post(b.clone())]);
         assert_eq!(r.on_queue(&[a, b], &[]), vec![]);
         assert_eq!(r.posted_ids(), ["a", "b"]);
     }

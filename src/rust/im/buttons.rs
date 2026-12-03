@@ -211,7 +211,7 @@ mod tests {
     }
 
     fn card() -> CardView {
-        CardView { id: "c1".into(), message: "要继续吗".into(), options: vec!["A".into(), "B".into()], is_markdown: false }
+        CardView { id: "c1".into(), message: "要继续吗".into(), options: vec!["A".into(), "B".into()], is_markdown: false, label: String::new() }
     }
 
     fn toggle(id: &str, option: &str) -> ImEvent {

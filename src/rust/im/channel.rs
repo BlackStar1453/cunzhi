@@ -12,6 +12,8 @@ pub struct CardView {
     pub message: String,
     pub options: Vec<String>,
     pub is_markdown: bool,
+    /// 来源标签（项目 · 分支），飞书卡片标题和「答哪张」反问里用
+    pub label: String,
 }
 
 /// 手机上发生的事。`card_id` 是通道认定的归属卡片（引用了哪张、按钮在哪张上）；None = 没法判断。

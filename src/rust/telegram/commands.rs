@@ -305,6 +305,7 @@ pub async fn start_telegram_sync(
         message,
         options: predefined_options,
         is_markdown,
+        label: String::new(),
     };
     {
         use crate::im::channel::ImChannel;

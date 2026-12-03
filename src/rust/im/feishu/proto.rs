@@ -98,7 +98,7 @@ fn markdown(content: &str) -> Value {
 /// 卡片正文最长多少字（卡片上限 30 KB）。
 const MAX_MESSAGE_CHARS: usize = 8000;
 
-pub fn question_card(card: &CardView, label: &str) -> Value {
+pub fn question_card(card: &CardView) -> Value {
     let mut elements = vec![markdown(&truncate(&card.message))];
     for option in &card.options {
         elements.push(button(option, "default", json!({ "k": "opt", "c": card.id, "o": option })));
@@ -110,11 +110,11 @@ pub fn question_card(card: &CardView, label: &str) -> Value {
         "💬 引用本卡片打字：数字 = 选项（如 `1 3 先别推`），可加补充说明"
     };
     elements.push(json!({ "tag": "markdown", "content": hint, "text_size": "notation" }));
-    card_shell(label, "blue", elements)
+    card_shell(&card.label, "blue", elements)
 }
 
-pub fn answered_card(card: &CardView, label: &str, status: &str) -> Value {
-    card_shell(label, "grey", vec![markdown(&truncate(&card.message)), markdown(&format!("**{status}**"))])
+pub fn answered_card(card: &CardView, status: &str) -> Value {
+    card_shell(&card.label, "grey", vec![markdown(&truncate(&card.message)), markdown(&format!("**{status}**"))])
 }
 
 pub fn ask_which_card(text: &str, candidates: &[(String, String)]) -> Value {
@@ -213,7 +213,7 @@ mod tests {
     }
 
     fn view() -> CardView {
-        CardView { id: "a".into(), message: "要继续吗？".into(), options: vec!["继续".into(), "先停".into()], is_markdown: true }
+        CardView { id: "a".into(), message: "要继续吗？".into(), options: vec!["继续".into(), "先停".into()], is_markdown: true, label: String::new() }
     }
 
     fn buttons(card: &Value) -> Vec<Value> {
@@ -229,7 +229,7 @@ mod tests {
 
     #[test]
     fn question_card_has_option_and_continue_buttons_and_can_be_updated() {
-        let c = question_card(&view(), "cunzhi · main");
+        let c = question_card(&CardView { label: "cunzhi · main".into(), ..view() });
         assert_eq!(c["schema"], "2.0");
         assert_eq!(c["config"]["update_multi"], true);
         assert_eq!(c["header"]["title"]["content"], "cunzhi · main");
@@ -245,12 +245,12 @@ mod tests {
     fn long_message_is_truncated() {
         let mut v = view();
         v.message = "字".repeat(20000);
-        assert!(question_card(&v, "x").to_string().chars().count() < 12000);
+        assert!(question_card(&v).to_string().chars().count() < 12000);
     }
 
     #[test]
     fn answered_card_has_status_and_no_buttons() {
-        let c = answered_card(&view(), "cunzhi · main", "✅ 已在电脑端回答");
+        let c = answered_card(&view(), "✅ 已在电脑端回答");
         assert_eq!(c["config"]["update_multi"], true);
         assert!(buttons(&c).is_empty());
         assert!(c.to_string().contains("✅ 已在电脑端回答"));

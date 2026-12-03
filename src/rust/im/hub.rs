@@ -114,10 +114,7 @@ mod tests {
     }
 
     fn pending(id: &str) -> PendingCard {
-        PendingCard {
-            view: CardView { id: id.into(), message: format!("问题 {id}"), options: vec!["继续".into()], is_markdown: true },
-            label: id.into(),
-        }
+        CardView { id: id.into(), message: format!("问题 {id}"), options: vec!["继续".into()], is_markdown: true, label: id.into() }
     }
 
     async fn settle() {
