@@ -1,7 +1,7 @@
 use crate::config::{save_config, AppState, TelegramConfig, TelegramBotConfig, PendingSession};
 use crate::constants::telegram as telegram_constants;
 use crate::telegram::{
-    guard, handle_callback_query, handle_text_message, TelegramCore,
+    guard, TelegramCore,
 };
 use crate::log_important;
 use std::collections::HashMap;
@@ -298,33 +298,18 @@ pub async fn start_telegram_sync(
         api_url_option
     ).map_err(|e| format!("创建Telegram核心失败: {}", e))?;
 
-    // 先把 Telegram 那边积压的更新作废、拿到基准 offset，再发卡片（ADR-0003）：
-    // 卡片发出后的每一条回复都在基准之后，不会被跳过；之前积压的旧消息也不会当成本卡片的输入
-    let baseline_offset = match guard::drain_pending(&core.bot).await {
-        Ok(offset) => offset,
-        Err(e) => {
-            log_important!(warn, "清理 Telegram 积压更新失败，从 0 开始: {}", e);
-            0
-        }
+    // 发卡片（清积压 → 选项消息 → 操作消息，顺序见 ADR-0003）由通道负责
+    let channel = std::sync::Arc::new(crate::im::telegram::TelegramChannel::new(core, continue_reply_enabled));
+    let card = crate::im::channel::CardView {
+        id: request_id.clone().unwrap_or_default(),
+        message,
+        options: predefined_options,
+        is_markdown,
     };
-
-    // 发送选项消息
-    let own_message_id = core
-        .send_options_message_with_id(&message, &predefined_options, is_markdown)
-        .await
-        .map_err(|e| format!("发送选项消息失败: {}", e))?;
-
-    // 短暂延迟确保消息顺序
-    tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
-
-    // 发送操作消息；它的 ID 是文本回复的分界线，之前的文本不算本卡片的
-    let operation_message_id = core
-        .send_operation_message(continue_reply_enabled)
-        .await
-        .map_err(|e| format!("发送操作消息失败: {}", e))?;
-
-    // 启动消息监听（根据是否有预定义选项选择监听模式）
-    let app_handle_clone = app_handle.clone();
+    {
+        use crate::im::channel::ImChannel;
+        channel.post_card(&card).await?;
+    }
 
     // 发送期间队首又换了（编号已过期或已不是队首）：不再装监听，免得回答串到别的卡片
     let mut active = ACTIVE_SYNC.lock().unwrap();
@@ -333,22 +318,11 @@ pub async fn start_telegram_sync(
     {
         return Ok(());
     }
+    let app_handle_clone = app_handle.clone();
     let listener_request_id = request_id.clone();
     let handle = tokio::spawn(async move {
-        // 使用统一的监听器，传递选项参数
-        match start_telegram_listener(
-            core,
-            app_handle_clone,
-            predefined_options,
-            own_message_id,
-            Some(operation_message_id),
-            baseline_offset,
-            listener_request_id,
-        )
-        .await
-        {
-            Ok(_) => {}
-            Err(e) => log_important!(warn, "Telegram消息监听出错: {}", e),
+        if let Err(e) = start_telegram_listener(channel, card, app_handle_clone, listener_request_id).await {
+            log_important!(warn, "Telegram消息监听出错: {}", e);
         }
     });
     active.handle = Some(handle);
@@ -404,6 +378,19 @@ fn emit_card_event(app: &AppHandle, request_id: &Option<String>, event: &crate::
     let _ = app.emit("telegram-event", payload);
 }
 
+/// 本进程是提问窗口、卡片有编号：IM 的回答由后端直接交（ADR-0007）
+fn host_answers(app: &AppHandle, request_id: &Option<String>) -> bool {
+    #[cfg(unix)]
+    {
+        request_id.is_some() && app.try_state::<crate::queue::host::QueueHost>().is_some()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (app, request_id);
+        false
+    }
+}
+
 /// ADR-0007：提问窗口进程里，IM 的「发送 / 继续」直接交给 `QueueHost`，不再绕前端（前端会因 `!canSubmit`、窗口节流静默丢掉）。
 /// 返回 None = 本进程不是提问窗口或卡片没有编号，调用方照旧交给前端。
 fn answer_in_host(
@@ -441,19 +428,16 @@ fn emit_card_status(app: &AppHandle, request_id: &Option<String>, state: &str, d
     );
 }
 
-/// 启动Telegram消息监听（统一版本，支持有选项和无选项模式）。
-/// `core` 就是发卡片用的那个（同一 Bot、同一 API 地址）；`baseline_offset` 由发卡片前清积压得到（ADR-0003）
+/// 启动 Telegram 消息监听（ADR-0007：轮询与过滤在 `TelegramChannel`，勾选 / 发送流程在 `im::buttons`）。
+/// 卡片已由 `post_card` 发出，轮询从发卡片前清积压得到的基准 offset 开始（ADR-0003）
 async fn start_telegram_listener(
-    core: TelegramCore,
+    channel: std::sync::Arc<crate::im::telegram::TelegramChannel>,
+    card: crate::im::channel::CardView,
     app_handle: AppHandle,
-    predefined_options_list: Vec<String>,
-    own_message_id: Option<i32>,
-    operation_message_id: Option<i32>,
-    baseline_offset: i32,
     request_id: Option<String>,
 ) -> Result<(), String> {
     // 同一 Bot 同时只许一个监听：拿不到锁说明别的进程（独立弹窗、纯 Telegram 模式）正在监听
-    let _lease = match guard::ListenerLease::acquire(&std::env::temp_dir(), core.bot.token()) {
+    let _lease = match guard::ListenerLease::acquire(&std::env::temp_dir(), channel.core().bot.token()) {
         Ok(Some(lease)) => Some(lease),
         Ok(None) => {
             let detail = "另一个进程正在监听这个 Bot，本卡片不再重复监听";
@@ -467,200 +451,50 @@ async fn start_telegram_listener(
         }
     };
 
-    let mut offset = baseline_offset;
-    let mut degraded = false;
+    use crate::im::answer::{AnswerError, Reply};
+    use crate::im::channel::ImEvent;
+    use crate::telegram::TelegramEvent;
 
-    // 用于跟踪选项状态和消息ID
-    let mut selected_options: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let mut options_message_id: Option<i32> = own_message_id;
-    let mut user_input: String = String::new(); // 存储用户输入的文本
-    let predefined_options = predefined_options_list;
-    let has_options = !predefined_options.is_empty(); // 是否有预定义选项
-
-    // 监听循环
-    loop {
-        match core.bot.get_updates().offset(offset).timeout(10).await {
-            Ok(updates) => {
-                if degraded {
-                    degraded = false;
-                    emit_card_status(&app_handle, &request_id, "ok", "");
-                }
-                for update in updates {
-                    offset = update.id.0 as i32 + 1;
-
-                    match update.kind {
-                        teloxide::types::UpdateKind::CallbackQuery(callback_query) => {
-                            // 只有当有预定义选项时才处理 callback queries
-                            if has_options {
-                                // 只认本张卡片那条选项消息上的按钮：同一聊天里其他卡片的旧消息不作数（ADR-0001）
-                                let clicked_message_id = callback_query.message.as_ref().map(|m| m.id().0);
-                                if own_message_id.is_some() && clicked_message_id != own_message_id {
-                                    continue;
-                                }
-                                // 从callback_query中提取消息ID
-                                if let Some(message) = &callback_query.message {
-                                    if options_message_id.is_none() {
-                                        options_message_id = Some(message.id().0);
-                                    }
-                                }
-
-                                if let Ok(Some(option)) =
-                                    handle_callback_query(&core.bot, &callback_query, core.chat_id)
-                                        .await
-                                {
-                                    // 切换选项状态
-                                    let selected = if selected_options.contains(&option) {
-                                        selected_options.remove(&option);
-                                        false
-                                    } else {
-                                        selected_options.insert(option.clone());
-                                        true
-                                    };
-
-                                    // 发送事件到前端
-                                    use crate::telegram::TelegramEvent;
-                                    let event = TelegramEvent::OptionToggled {
-                                        option: option.clone(),
-                                        selected,
-                                    };
-
-                                    emit_card_event(&app_handle, &request_id, &event);
-
-                                    // 更新按钮状态
-                                    if let Some(msg_id) = options_message_id {
-                                        let selected_vec: Vec<String> =
-                                            selected_options.iter().cloned().collect();
-                                        if let Ok(_) = core
-                                            .update_inline_keyboard(
-                                                msg_id,
-                                                &predefined_options,
-                                                &selected_vec,
-                                            )
-                                            .await {}
-                                    }
-                                }
-                            }
-                        }
-                        teloxide::types::UpdateKind::Message(message) => {
-                            // 只有当有预定义选项时才检查 inline keyboard
-                            if has_options {
-                                // 检查是否是包含 inline keyboard 的选项消息
-                                if let Some(inline_keyboard) = message.reply_markup() {
-                                    // 检查是否包含我们的选项按钮
-                                    let mut contains_our_options = false;
-                                    for row in &inline_keyboard.inline_keyboard {
-                                        for button in row {
-                                            if let teloxide::types::InlineKeyboardButtonKind::CallbackData(callback_data) = &button.kind {
-                                                if callback_data.starts_with("toggle:") {
-                                                    contains_our_options = true;
-                                                    break;
-                                                }
-                                            }
-                                        }
-                                        if contains_our_options {
-                                            break;
-                                        }
-                                    }
-
-                                    if contains_our_options {
-                                        options_message_id = Some(message.id.0);
-                                    }
-                                }
-                            }
-
-                            // 只认本卡片操作消息之后的文本：换卡瞬间打的字、更早的旧消息不作数（ADR-0003）
-                            if !guard::text_is_for_card(message.id.0, operation_message_id) {
-                                continue;
-                            }
-                            if let Ok(Some(event)) = handle_text_message(&message, core.chat_id, None).await {
-                                // ADR-0007：提问窗口进程里由后端直接回答，答上了才回「发送成功」
-                                let reply = match &event {
-                                    crate::telegram::TelegramEvent::SendPressed => Some(crate::im::answer::Reply::Send {
-                                        selected: selected_options.iter().cloned().collect(),
-                                        text: user_input.clone(),
-                                    }),
-                                    crate::telegram::TelegramEvent::ContinuePressed => Some(crate::im::answer::Reply::Continue),
-                                    _ => None,
-                                };
-                                if let Some(reply) = reply {
-                                    if let Some(result) = answer_in_host(&app_handle, &request_id, &reply) {
-                                        let text = match result {
-                                            Ok(()) => match &reply {
-                                                crate::im::answer::Reply::Continue => crate::telegram::core::build_feedback_message(&[], "", true),
-                                                crate::im::answer::Reply::Send { selected, text } => {
-                                                    crate::telegram::core::build_feedback_message(selected, text, false)
-                                                }
-                                            },
-                                            Err(e) => e.message().to_string(),
-                                        };
-                                        // 答上之后队首变了，本监听会被停掉（abort）：反馈放进独立任务，不随监听一起取消
-                                        let feedback_core = core.clone();
-                                        tauri::async_runtime::spawn(async move {
-                                            let _ = feedback_core.send_message(&text).await;
-                                        });
-                                        continue;
-                                    }
-                                }
-                                // 不是提问窗口进程（旧的一次一进程弹窗）：照旧交给前端提交
-                                match &event {
-                                    crate::telegram::TelegramEvent::SendPressed => {
-                                        let selected_list: Vec<String> =
-                                            selected_options.iter().cloned().collect();
-
-                                        // 使用统一的反馈消息生成函数
-                                        let feedback_message =
-                                            crate::telegram::core::build_feedback_message(
-                                                &selected_list,
-                                                &user_input,
-                                                false, // 不是继续操作
-                                            );
-
-                                        let _ = core.send_message(&feedback_message).await;
-                                    }
-                                    crate::telegram::TelegramEvent::ContinuePressed => {
-                                        // 使用统一的反馈消息生成函数
-                                        let feedback_message =
-                                            crate::telegram::core::build_feedback_message(
-                                                &[],  // 继续操作没有选项
-                                                "",   // 继续操作没有用户输入
-                                                true, // 是继续操作
-                                            );
-
-                                        let _ = core.send_message(&feedback_message).await;
-                                    }
-                                    crate::telegram::TelegramEvent::TextUpdated { text } => {
-                                        // 保存用户输入的文本
-                                        user_input = text.clone();
-                                    }
-                                    _ => {
-                                        // 其他事件不需要发送反馈消息
-                                    }
-                                }
-
-                                emit_card_event(&app_handle, &request_id, &event);
-                            }
-                        }
-                        _ => {
-                            // 忽略其他类型的更新
-                        }
-                    }
-                }
+    // 勾选、文字镜像给提问窗口界面；没有后端回答时，发送 / 继续也交给前端（旧弹窗路径）
+    let mirror_app = app_handle.clone();
+    let mirror_id = request_id.clone();
+    let selected = std::sync::Mutex::new(std::collections::HashSet::<String>::new());
+    let mirror = move |event: &ImEvent| {
+        let event = match event {
+            ImEvent::Toggle { option, .. } => {
+                let mut selected = selected.lock().unwrap();
+                let now = if selected.remove(option) { false } else { selected.insert(option.clone()) };
+                TelegramEvent::OptionToggled { option: option.clone(), selected: now }
             }
-            Err(e) => {
-                // 409 Conflict（别的进程在轮询同一 Bot）、网络断开等都在这里：记日志并告诉卡片，不再静默
-                let detail = e.to_string();
-                log_important!(warn, "Telegram getUpdates 失败: {}", detail);
-                if !degraded {
-                    degraded = true;
-                    emit_card_status(&app_handle, &request_id, "error", &detail);
-                }
-                tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
-            }
-        }
+            ImEvent::Text { text, .. } => TelegramEvent::TextUpdated { text: text.clone() },
+            ImEvent::Send { .. } => TelegramEvent::SendPressed,
+            ImEvent::Continue { .. } => TelegramEvent::ContinuePressed,
+        };
+        emit_card_event(&mirror_app, &mirror_id, &event);
+    };
 
-        // 短暂延迟避免过于频繁的请求
-        tokio::time::sleep(tokio::time::Duration::from_millis(1000)).await;
-    }
+    let answer = host_answers(&app_handle, &request_id).then(|| {
+        let app = app_handle.clone();
+        let id = request_id.clone();
+        Box::new(move |reply: &Reply| answer_in_host(&app, &id, reply).unwrap_or(Err(AnswerError::Gone)))
+            as Box<dyn Fn(&Reply) -> Result<(), AnswerError> + Send + Sync>
+    });
+
+    let status_app = app_handle.clone();
+    let status_id = request_id.clone();
+    let hooks = crate::im::buttons::Hooks {
+        mirror: Box::new(mirror),
+        answer,
+        // 轮询出错不静默（409 Conflict、网络断开）：告诉卡片；恢复后清掉
+        status: Box::new(move |ok, detail| {
+            emit_card_status(&status_app, &status_id, if ok { "ok" } else { "error" }, detail)
+        }),
+    };
+    let continue_prompt = crate::config::load_standalone_config()
+        .map(|c| c.reply_config.continue_prompt)
+        .unwrap_or_else(|_| "请按照最佳实践继续".to_string());
+    crate::im::buttons::drive_card(channel, card, hooks, continue_prompt, Default::default()).await;
+    Ok(())
 }
 
 
