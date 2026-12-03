@@ -4,6 +4,9 @@ pub mod buttons;
 pub mod channel;
 pub mod telegram;
 pub mod typed;
+#[cfg(unix)] // 依赖提问窗口（queue::host），Windows 不走提问窗口
 pub mod router;
+#[cfg(unix)] // 依赖提问窗口（queue::host），Windows 不走提问窗口
 pub mod hub;
+#[cfg(unix)] // 依赖提问窗口（queue::host），Windows 不走提问窗口
 pub mod feishu;

@@ -172,7 +172,7 @@ fn parked_menu_text(n: usize) -> String {
 }
 
 /// 子菜单里一行：项目名 + 消息第一行开头。
-fn parked_item_text(card: &super::Card) -> String {
+pub(crate) fn parked_item_text(card: &super::Card) -> String {
     let session = card.request.get("session_id").and_then(|v| v.as_str()).unwrap_or("");
     let project = if session.is_empty() || session.starts_with("session_") {
         "未知项目".to_string()
