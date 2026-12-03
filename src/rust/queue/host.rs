@@ -173,6 +173,11 @@ impl QueueHost {
         (self.notify)(QueueChange { cards, parked, head_changed, resolved });
     }
 
+    /// 按最新队列再发一次通知（新接入的订阅方，如飞书刚连上，用它拿全量；与其它通知同样串行，不会乱序）。
+    pub fn renotify(&self) {
+        self.notify_latest();
+    }
+
     pub fn snapshot(&self) -> Vec<Card> {
         self.inner.lock().unwrap().queue.snapshot()
     }

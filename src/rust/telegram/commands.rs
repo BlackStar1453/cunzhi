@@ -403,16 +403,7 @@ fn answer_in_host(
     {
         let id = request_id.as_ref()?;
         let host = app.try_state::<crate::queue::host::QueueHost>()?;
-        // 提问窗口常驻：每次从磁盘重读，设置进程里改过的提示词立即生效
-        let config = crate::config::load_standalone_config().unwrap_or_default();
-        let ctx = crate::im::answer::Context {
-            prompts: &config.custom_prompt_config.prompts,
-            continue_prompt: &config.reply_config.continue_prompt,
-            source: "telegram",
-        };
-        let result = crate::im::answer::submit(host.inner(), id, reply, &ctx).map(|_| ());
-        log_important!(info, "Telegram 回答卡片 {}: {:?}", id, result);
-        Some(result)
+        Some(crate::im::answer::submit_with_saved_config(host.inner(), id, reply, "telegram"))
     }
     #[cfg(not(unix))]
     {

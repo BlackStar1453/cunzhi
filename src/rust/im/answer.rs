@@ -90,6 +90,19 @@ pub fn submit(sink: &dyn AnswerSink, request_id: &str, reply: &Reply, ctx: &Cont
     if sink.answer(request_id, response.to_string()) { Ok(response) } else { Err(AnswerError::Gone) }
 }
 
+/// 提问窗口常驻：每次从磁盘重读配置（设置进程里改过的提示词立即生效），按和窗口一样的规则组装并交上去。
+pub fn submit_with_saved_config(sink: &dyn AnswerSink, request_id: &str, reply: &Reply, source: &str) -> Result<(), AnswerError> {
+    let config = crate::config::load_standalone_config().unwrap_or_default();
+    let ctx = Context {
+        prompts: &config.custom_prompt_config.prompts,
+        continue_prompt: &config.reply_config.continue_prompt,
+        source,
+    };
+    let result = submit(sink, request_id, reply, &ctx).map(|_| ());
+    crate::log_important!(info, "{} 回答卡片 {}: {:?}", source, request_id, result);
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

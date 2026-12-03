@@ -36,12 +36,21 @@ pub async fn run(channel: Arc<dyn ImChannel>, mut updates: UnboundedReceiver<Que
             },
         };
         for action in actions {
-            execute(channel.as_ref(), &answer, action).await;
+            let post_id = match &action {
+                Action::Post(card) => Some(card.id.clone()),
+                _ => None,
+            };
+            if !execute(channel.as_ref(), &answer, action).await {
+                if let Some(id) = post_id {
+                    router.post_failed(&id);
+                }
+            }
         }
     }
 }
 
-async fn execute(channel: &dyn ImChannel, answer: &AnswerFn, action: Action) {
+/// 执行一个动作；返回是否成功。
+async fn execute(channel: &dyn ImChannel, answer: &AnswerFn, action: Action) -> bool {
     let name = channel.name();
     let result = match &action {
         Action::Post(card) => channel.post_card(card).await,
@@ -54,9 +63,10 @@ async fn execute(channel: &dyn ImChannel, answer: &AnswerFn, action: Action) {
             Err(e) => channel.notify(e.message()).await,
         },
     };
-    if let Err(e) = result {
+    if let Err(e) = &result {
         crate::log_important!(warn, "{} 执行 {:?} 失败: {}", name, action, e);
     }
+    result.is_ok()
 }
 
 #[cfg(test)]
@@ -70,6 +80,8 @@ mod tests {
     struct FakeChannel {
         events: tokio::sync::Mutex<mpsc::UnboundedReceiver<ImEvent>>,
         log: Mutex<Vec<String>>,
+        /// 还要失败几次发卡片
+        fail_posts: Mutex<u32>,
     }
 
     impl ImChannel for FakeChannel {
@@ -78,6 +90,11 @@ mod tests {
         }
         fn post_card<'a>(&'a self, card: &'a CardView) -> BoxFuture<'a, Result<(), String>> {
             Box::pin(async move {
+                let mut fail = self.fail_posts.lock().unwrap();
+                if *fail > 0 {
+                    *fail -= 1;
+                    return Err("网络抖动".into());
+                }
                 self.log.lock().unwrap().push(format!("post {}", card.id));
                 Ok(())
             })
@@ -131,7 +148,7 @@ mod tests {
     fn rig(answer_result: Result<(), AnswerError>) -> Rig {
         let (ev_tx, ev_rx) = mpsc::unbounded_channel();
         let (up_tx, up_rx) = mpsc::unbounded_channel();
-        let channel = Arc::new(FakeChannel { events: tokio::sync::Mutex::new(ev_rx), log: Mutex::default() });
+        let channel = Arc::new(FakeChannel { events: tokio::sync::Mutex::new(ev_rx), log: Mutex::default(), fail_posts: Mutex::new(0) });
         let answers: Arc<Mutex<Vec<(String, Reply)>>> = Arc::default();
         let sink = answers.clone();
         let answer: AnswerFn = Box::new(move |id, reply| {
@@ -161,6 +178,18 @@ mod tests {
             .unwrap();
         settle().await;
         assert_eq!(log(&r)[3], "mark b ✅ 已在电脑端回答");
+    }
+
+    #[tokio::test]
+    async fn failed_post_is_retried_on_next_queue_change() {
+        let r = rig(Ok(()));
+        *r.channel.fail_posts.lock().unwrap() = 1;
+        r.updates.send(QueueUpdate { pending: vec![pending("a")], resolved: vec![] }).unwrap();
+        settle().await;
+        assert!(log(&r).is_empty());
+        r.updates.send(QueueUpdate { pending: vec![pending("a"), pending("b")], resolved: vec![] }).unwrap();
+        settle().await;
+        assert_eq!(log(&r), ["post a", "post b"]);
     }
 
     #[tokio::test]

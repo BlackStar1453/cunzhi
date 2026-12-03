@@ -24,7 +24,7 @@ ADR-0001（唯一提问窗口 + 卡片队列）落地时，经 Codex 五轮审�
 | 常驻窗口每次用配置前从磁盘重读（设置可能在另一个进程里改了） | `start_telegram_sync`、`McpPopup.loadReplyConfig` 里的 `reload_config` |
 | 托管方选举用 `<socket>.lock` 文件锁（`File::try_lock`），**不要**用「连不上就删 socket 重绑」：两个进程同时启动时，会把活着的托管方误删成孤儿 | `bind_host`（queue/client.rs） |
 
-锁顺序（当前无环）：`ACTIVE_SYNC → 队列 inner`；`notified_head → 队列 inner（读完即释放）→ ACTIVE_SYNC`。任何地方都不要在持有队列 inner 锁时去拿别的锁。
+锁顺序（当前无环）：`ACTIVE_SYNC → 队列 inner`；`notified_head → 队列 inner（读完即释放）→ ACTIVE_SYNC`；`notified_head → 飞书 UPDATES`（只往 mpsc 里塞，叶子锁）。任何地方都不要在持有队列 inner 锁时去拿别的锁。
 
 ## 三、13 个问题速查（按轮）
 
@@ -79,3 +79,13 @@ ADR-0001（唯一提问窗口 + 卡片队列）落地时，经 Codex 五轮审�
 | 纯 Telegram 模式（`hide_frontend_popup`）也走提问窗口：`ask_user` 与 `--mcp-request` 垫片不再绕过；提问窗口在该模式下不自动弹出（`queue/window.rs` 的 `telegram_only_mode`），托盘仍可打开 | mcp/handlers/popup.rs、app/cli.rs、queue/window.rs |
 
 验证时的一个技巧：Bot 的 `api_base_url` 可以指到本地假 Telegram 服务，用它记录调用顺序、喂积压更新，就能不碰真 Telegram 验清积压与过滤。
+
+## 七、手机端 IM 路由（ADR-0007 后）
+
+| 不变量 | 落在哪里 |
+|---|---|
+| IM 上的回答由后端直接交 `QueueHost`，答上了才回「发送成功」；旧的一次一进程弹窗（没有 QueueHost）照旧先回反馈再交前端 | `im/buttons.rs`、`im/answer.rs::submit_with_saved_config` |
+| 卡片离开的原因（谁答的 / 已撤销）跟着 `QueueChange.resolved` 走，只在通知里取一次（`notify_latest` 里 take） | `queue/host.rs` |
+| 新订阅方（飞书刚连上）要全量时调 `QueueHost::renotify`，不自己取快照：自己取的快照可能排在更新的通知后面 | `im/feishu/host.rs::connect` |
+| 飞书卡片发送失败 → 路由器当作没推送过（`post_failed`），下次队列变化重发；在那之前不引用打字不会答到它 | `im/router.rs`、`im/hub.rs` |
+| 飞书 HTTP 不走系统代理（梯子挂了也要能用）；端到端用 `CUNZHI_FEISHU_BASE_URL` 指向假飞书（`scripts/e2e_feishu_fake.py`） | `im/feishu/api.rs` |

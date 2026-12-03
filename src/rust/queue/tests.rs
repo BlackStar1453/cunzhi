@@ -559,3 +559,17 @@ async fn parking_is_not_a_resolution() {
     assert!(f.host.park("a"));
     assert!(resolved(&f).is_empty());
 }
+
+#[tokio::test]
+async fn renotify_sends_latest_queue_without_changing_head() {
+    let f = start_host().await;
+    let _asking = spawn_ask(&f.path, "a");
+    wait_until(|| ids(&f.host) == ["a"]).await;
+    let before = f.changes.lock().unwrap().len();
+    f.host.renotify();
+    let changes = f.changes.lock().unwrap();
+    assert_eq!(changes.len(), before + 1);
+    let last = changes.last().unwrap();
+    assert_eq!(last.cards.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["a"]);
+    assert!(!last.head_changed);
+}

@@ -120,7 +120,17 @@ pub async fn drive_card(channel: Arc<dyn ImChannel>, card: CardView, hooks: Hook
                     })
                 }
             };
-            let (Some(reply), Some(answer)) = (reply, hooks.answer.as_ref()) else {
+            let Some(reply) = reply else {
+                (hooks.mirror)(&event);
+                continue;
+            };
+            let Some(answer) = hooks.answer.as_ref() else {
+                // 旧的一次一进程弹窗：和迁移前一样先回「发送成功」，再交给前端提交
+                let text = success_text(&reply, &continue_prompt);
+                let feedback = channel.clone();
+                tokio::spawn(async move {
+                    let _ = feedback.notify(&text).await;
+                });
                 (hooks.mirror)(&event);
                 continue;
             };
@@ -311,7 +321,8 @@ mod tests {
         let (h, _, mirrored, _) = hooks(None);
         assert!(!run(ch.clone(), h).await);
         assert_eq!(*mirrored.lock().unwrap(), vec![text(None, "好"), ImEvent::Send { card_id: None }]);
-        assert!(ch.log().is_empty(), "旧路径不在后端发反馈");
+        // 和迁移前一样：先回「发送成功」，再交给前端提交
+        assert_eq!(ch.log(), vec![format!("notify {}", success_text(&Reply::Send { selected: vec![], text: "好".into() }, ""))]);
     }
 
     #[tokio::test]

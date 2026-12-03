@@ -4,7 +4,7 @@
 use super::api::{Api, BASE_URL};
 use super::channel::{FeishuChannel, MessageIndex};
 use super::store::{self, FeishuConfig};
-use crate::im::answer::{self, AnswerError, Reply};
+use crate::im::answer;
 use crate::im::channel::CardView;
 use crate::im::hub::{self, QueueUpdate};
 use crate::queue::host::{QueueChange, QueueHost};
@@ -48,19 +48,6 @@ pub fn on_queue_change(change: &QueueChange) {
     }
 }
 
-/// 用和提问窗口一样的规则组装回答（拼上下文追加），交给 QueueHost。
-fn answer_with(host: &QueueHost, id: &str, reply: &Reply) -> Result<(), AnswerError> {
-    let config = crate::config::load_standalone_config().unwrap_or_default();
-    let ctx = answer::Context {
-        prompts: &config.custom_prompt_config.prompts,
-        continue_prompt: &config.reply_config.continue_prompt,
-        source: "feishu",
-    };
-    let result = answer::submit(host, id, reply, &ctx).map(|_| ());
-    crate::log_important!(info, "飞书回答卡片 {}: {:?}", id, result);
-    result
-}
-
 /// 一次连接：路由驱动 + 长连接，直到被 abort。
 async fn connect(config: FeishuConfig, host: QueueHost) {
     // CUNZHI_FEISHU_BASE_URL：端到端测试指向本地假飞书
@@ -77,15 +64,12 @@ async fn connect(config: FeishuConfig, host: QueueHost) {
     let channel = Arc::new(FeishuChannel::new(api.clone(), config.user_open_id.clone(), index.clone(), event_rx));
 
     let (update_tx, update_rx) = mpsc::unbounded_channel();
-    // 先把当前队列整份推一次，再接后续变化
-    let _ = update_tx.send(QueueUpdate {
-        pending: host.snapshot().iter().chain(host.parked_snapshot().iter()).map(card_view).collect(),
-        resolved: Vec::new(),
-    });
+    // 先登记入口，再让提问窗口按最新队列重发一次通知：不自己取快照，免得旧快照排在新通知后面（lessons 第 7 条）
     *UPDATES.lock().unwrap() = Some(update_tx);
+    host.renotify();
 
     let answer_host = host.clone();
-    let answer: hub::AnswerFn = Box::new(move |id, reply| answer_with(&answer_host, id, reply));
+    let answer: hub::AnswerFn = Box::new(move |id, reply| answer::submit_with_saved_config(&answer_host, id, reply, "feishu"));
     let router = tokio::spawn(hub::run(channel, update_rx, answer, Duration::from_secs(5)));
     super::ws::run(api, config.user_open_id.clone(), index, event_tx).await;
     router.abort();
@@ -107,6 +91,8 @@ pub fn start(host: QueueHost) {
                     crate::log_important!(info, "飞书：配置就绪，开始连接");
                     current = Some((config.clone(), tokio::spawn(connect(config.clone(), host.clone()))));
                 } else {
+                    // 停用或凭据不全：清掉旧的「已连接」，设置页显示未启用
+                    let _ = std::fs::remove_file(store::dir().join("feishu-status.txt"));
                     current = Some((config, tokio::spawn(async {})));
                 }
             }

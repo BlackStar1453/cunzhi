@@ -22,7 +22,7 @@ pub enum Action {
 }
 
 pub const NO_CARDS: &str = "当前没有待答卡片，这段话没有发出。";
-pub const CARD_GONE: &str = "这张卡片已经回答过或已撤销（可能被自动回复了），刚才的话没有发出。";
+pub const CARD_GONE: &str = "引用的不是待答卡片（可能已回答、已撤销或被自动回复），刚才的话没有发出。";
 pub const NOTHING_HELD: &str = "没有待发的话：直接打字或引用卡片回复即可。";
 
 /// 卡片离开时手机上显示的状态。
@@ -72,6 +72,11 @@ impl Router {
             }
         }
         actions
+    }
+
+    /// 卡片没发出去：当作没推送过，下次队列变化时重发；在那之前打字不会答到这张没见过的卡片。
+    pub fn post_failed(&mut self, id: &str) {
+        self.posted.retain(|c| c.id != id);
     }
 
     fn find(&self, id: &str) -> Option<&PendingCard> {
@@ -174,6 +179,18 @@ mod tests {
         assert_eq!(r.on_queue(&[a.clone(), b.clone()], &[]), vec![Action::Post(b.clone())]);
         assert_eq!(r.on_queue(&[a, b], &[]), vec![]);
         assert_eq!(r.posted_ids(), ["a", "b"]);
+    }
+
+    #[test]
+    fn card_that_failed_to_post_is_retried_and_not_answered_blind() {
+        let mut r = Router::default();
+        let a = card("a", &[]);
+        r.on_queue(&[a.clone()], &[]);
+        r.post_failed("a");
+        // 手机上看不到它：不引用打字不能答到它
+        assert_eq!(r.on_event(&text(None, "好")), vec![Action::Notify(NO_CARDS.into())]);
+        // 下次队列变化重发
+        assert_eq!(r.on_queue(&[a.clone()], &[]), vec![Action::Post(a)]);
     }
 
     #[test]
