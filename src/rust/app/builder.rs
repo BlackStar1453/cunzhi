@@ -141,6 +141,16 @@ pub fn build_tauri_app() -> Builder<tauri::Wry> {
             #[cfg(unix)]
             crate::auto_reply::host::queue_set_draft,
 
+            // 飞书（ADR-0007）
+            #[cfg(unix)]
+            crate::im::feishu::commands::feishu_get_config,
+            #[cfg(unix)]
+            crate::im::feishu::commands::feishu_save_config,
+            #[cfg(unix)]
+            crate::im::feishu::commands::feishu_last_sender,
+            #[cfg(unix)]
+            crate::im::feishu::commands::feishu_status,
+
             // 寄存（ADR-0004）
             #[cfg(unix)]
             crate::stash::host::stash_list,

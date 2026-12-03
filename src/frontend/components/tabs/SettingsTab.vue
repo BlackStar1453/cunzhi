@@ -6,6 +6,7 @@ import { onMounted, onUnmounted, ref } from 'vue'
 import AudioSettings from '../settings/AudioSettings.vue'
 import AutoReplySettings from '../settings/AutoReplySettings.vue'
 import CustomPromptSettings from '../settings/CustomPromptSettings.vue'
+import FeishuSettings from '../settings/FeishuSettings.vue'
 import FontSettings from '../settings/FontSettings.vue'
 import ReplySettings from '../settings/ReplySettings.vue'
 import ShortcutSettings from '../settings/ShortcutSettings.vue'
@@ -202,6 +203,30 @@ function handleWindowSizeUpdate(size: { width: number, height: number, fixed: bo
         </template>
         <div class="setting-content">
           <AutoReplySettings />
+        </div>
+      </n-collapse-item>
+
+      <!-- 飞书（ADR-0007） -->
+      <n-collapse-item name="feishu">
+        <template #header>
+          <div class="flex items-center justify-between w-full">
+            <div class="flex items-center">
+              <div class="w-10 h-10 rounded-lg bg-sky-100 dark:bg-sky-900 flex items-center justify-center mr-4">
+                <div class="i-carbon-chat text-lg text-sky-600 dark:text-sky-400" />
+              </div>
+              <div>
+                <div class="text-lg font-medium tracking-tight mb-1">
+                  飞书
+                </div>
+                <div class="text-sm opacity-60 font-normal">
+                  在手机飞书上回答卡片：点选项、引用卡片打字，或只有一张时直接打字
+                </div>
+              </div>
+            </div>
+          </div>
+        </template>
+        <div class="setting-content">
+          <FeishuSettings />
         </div>
       </n-collapse-item>
 
