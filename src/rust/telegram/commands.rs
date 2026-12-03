@@ -404,6 +404,35 @@ fn emit_card_event(app: &AppHandle, request_id: &Option<String>, event: &crate::
     let _ = app.emit("telegram-event", payload);
 }
 
+/// ADR-0007：提问窗口进程里，IM 的「发送 / 继续」直接交给 `QueueHost`，不再绕前端（前端会因 `!canSubmit`、窗口节流静默丢掉）。
+/// 返回 None = 本进程不是提问窗口或卡片没有编号，调用方照旧交给前端。
+fn answer_in_host(
+    app: &AppHandle,
+    request_id: &Option<String>,
+    reply: &crate::im::answer::Reply,
+) -> Option<Result<(), crate::im::answer::AnswerError>> {
+    #[cfg(unix)]
+    {
+        let id = request_id.as_ref()?;
+        let host = app.try_state::<crate::queue::host::QueueHost>()?;
+        // 提问窗口常驻：每次从磁盘重读，设置进程里改过的提示词立即生效
+        let config = crate::config::load_standalone_config().unwrap_or_default();
+        let ctx = crate::im::answer::Context {
+            prompts: &config.custom_prompt_config.prompts,
+            continue_prompt: &config.reply_config.continue_prompt,
+            source: "telegram",
+        };
+        let result = crate::im::answer::submit(host.inner(), id, reply, &ctx).map(|_| ());
+        log_important!(info, "Telegram 回答卡片 {}: {:?}", id, result);
+        Some(result)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (app, request_id, reply);
+        None
+    }
+}
+
 /// 监听状态带上卡片编号通知前端（ADR-0003）：轮询出错、被别的进程占用都不再静默
 fn emit_card_status(app: &AppHandle, request_id: &Option<String>, state: &str, detail: &str) {
     let _ = app.emit(
@@ -544,7 +573,35 @@ async fn start_telegram_listener(
                                 continue;
                             }
                             if let Ok(Some(event)) = handle_text_message(&message, core.chat_id, None).await {
-                                // 处理发送和继续按钮，发送反馈消息
+                                // ADR-0007：提问窗口进程里由后端直接回答，答上了才回「发送成功」
+                                let reply = match &event {
+                                    crate::telegram::TelegramEvent::SendPressed => Some(crate::im::answer::Reply::Send {
+                                        selected: selected_options.iter().cloned().collect(),
+                                        text: user_input.clone(),
+                                    }),
+                                    crate::telegram::TelegramEvent::ContinuePressed => Some(crate::im::answer::Reply::Continue),
+                                    _ => None,
+                                };
+                                if let Some(reply) = reply {
+                                    if let Some(result) = answer_in_host(&app_handle, &request_id, &reply) {
+                                        let text = match result {
+                                            Ok(()) => match &reply {
+                                                crate::im::answer::Reply::Continue => crate::telegram::core::build_feedback_message(&[], "", true),
+                                                crate::im::answer::Reply::Send { selected, text } => {
+                                                    crate::telegram::core::build_feedback_message(selected, text, false)
+                                                }
+                                            },
+                                            Err(e) => e.message().to_string(),
+                                        };
+                                        // 答上之后队首变了，本监听会被停掉（abort）：反馈放进独立任务，不随监听一起取消
+                                        let feedback_core = core.clone();
+                                        tauri::async_runtime::spawn(async move {
+                                            let _ = feedback_core.send_message(&text).await;
+                                        });
+                                        continue;
+                                    }
+                                }
+                                // 不是提问窗口进程（旧的一次一进程弹窗）：照旧交给前端提交
                                 match &event {
                                     crate::telegram::TelegramEvent::SendPressed => {
                                         let selected_list: Vec<String> =

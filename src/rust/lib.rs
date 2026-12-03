@@ -3,6 +3,7 @@ pub mod auto_reply;
 pub mod config;
 pub mod constants;
 pub mod mcp;
+pub mod im;
 pub mod queue;
 pub mod stash;
 pub mod telegram;

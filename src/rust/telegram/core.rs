@@ -27,6 +27,7 @@ pub enum TelegramEvent {
 }
 
 /// Telegram Bot 核心功能
+#[derive(Clone)]
 pub struct TelegramCore {
     pub bot: Bot,
     pub chat_id: ChatId,
