@@ -63,6 +63,8 @@ pub fn setup_question_window(app: &AppHandle) -> tauri::Result<()> {
             let head = change.cards.first().map(|c| c.id.as_str());
             crate::telegram::commands::stop_telegram_listener_unless(head);
         }
+        // 飞书：推送所有待答卡片、标已回答（ADR-0007）；只往 mpsc 里塞，不阻塞
+        crate::im::feishu::host::on_queue_change(&change);
         let _ = notify_app.emit("queue-updated", &change.cards);
         update_tray(&notify_app, len, &change.parked);
         let Some(window) = notify_app.get_webview_window("main") else { return };
@@ -80,6 +82,7 @@ pub fn setup_question_window(app: &AppHandle) -> tauri::Result<()> {
     let host = crate::auto_reply::host::attach(host, app);
     app.manage(host.clone());
     crate::auto_reply::host::start_ticker(app);
+    crate::im::feishu::host::start(host.clone());
 
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
