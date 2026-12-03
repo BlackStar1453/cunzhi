@@ -63,7 +63,9 @@ fn answer_with(host: &QueueHost, id: &str, reply: &Reply) -> Result<(), AnswerEr
 
 /// 一次连接：路由驱动 + 长连接，直到被 abort。
 async fn connect(config: FeishuConfig, host: QueueHost) {
-    let api = match Api::new(BASE_URL, &config.app_id, &config.app_secret) {
+    // CUNZHI_FEISHU_BASE_URL：端到端测试指向本地假飞书
+    let base = std::env::var("CUNZHI_FEISHU_BASE_URL").unwrap_or_else(|_| BASE_URL.to_string());
+    let api = match Api::new(&base, &config.app_id, &config.app_secret) {
         Ok(api) => Arc::new(api),
         Err(e) => {
             crate::log_important!(warn, "飞书客户端创建失败: {}", e);
