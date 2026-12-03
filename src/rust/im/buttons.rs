@@ -108,6 +108,8 @@ pub async fn drive_card(channel: Arc<dyn ImChannel>, card: CardView, hooks: Hook
                     draft.text = text.clone();
                     None
                 }
+                // 一次一张的流程没有「答哪张」反问
+                ImEvent::Pick { .. } => continue,
                 ImEvent::Send { card_id } | ImEvent::Continue { card_id } => {
                     if card_id.as_deref().is_some_and(|id| id != card.id) {
                         continue;
@@ -182,6 +184,12 @@ mod tests {
         fn mark_answered<'a>(&'a self, card_id: &'a str, by: &'a str) -> BoxFuture<'a, Result<(), String>> {
             Box::pin(async move {
                 self.log.lock().unwrap().push(format!("answered {} {}", card_id, by));
+                Ok(())
+            })
+        }
+        fn ask_which<'a>(&'a self, text: &'a str, _c: &'a [(String, String)]) -> BoxFuture<'a, Result<(), String>> {
+            Box::pin(async move {
+                self.log.lock().unwrap().push(format!("ask {}", text));
                 Ok(())
             })
         }

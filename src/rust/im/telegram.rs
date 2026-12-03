@@ -138,6 +138,11 @@ impl ImChannel for TelegramChannel {
         Box::pin(async { Ok(()) })
     }
 
+    fn ask_which<'a>(&'a self, _text: &'a str, _candidates: &'a [(String, String)]) -> BoxFuture<'a, Result<(), String>> {
+        // Telegram 一次只推一张，不会反问（ADR-0007）
+        Box::pin(async { Ok(()) })
+    }
+
     fn notify<'a>(&'a self, text: &'a str) -> BoxFuture<'a, Result<(), String>> {
         Box::pin(async move { self.core.send_message(text).await.map_err(|e| e.to_string()) })
     }

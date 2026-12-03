@@ -4,3 +4,4 @@ pub mod buttons;
 pub mod channel;
 pub mod telegram;
 pub mod typed;
+pub mod router;

@@ -469,6 +469,7 @@ async fn start_telegram_listener(
             ImEvent::Text { text, .. } => TelegramEvent::TextUpdated { text: text.clone() },
             ImEvent::Send { .. } => TelegramEvent::SendPressed,
             ImEvent::Continue { .. } => TelegramEvent::ContinuePressed,
+            ImEvent::Pick { .. } => return, // Telegram 不反问
         };
         emit_card_event(&mirror_app, &mirror_id, &event);
     };
