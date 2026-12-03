@@ -15,6 +15,24 @@ pub struct QueueChange {
     pub parked: Vec<Card>,
     /// 队首换了一张（含由空变有、由有变空）。
     pub head_changed: bool,
+    /// 上次通知以来离开的卡片和原因（ADR-0007：手机上标「已在 X 端回答」）。待会处理不算离开。
+    pub resolved: Vec<(String, Resolution)>,
+}
+
+/// 卡片为什么离开。
+#[derive(Debug, Clone, PartialEq)]
+pub enum Resolution {
+    /// 答掉了；source 取自回答的 `metadata.source`（popup / telegram / feishu / auto_reply…，没有为空）
+    Answered { source: String },
+    /// 提问方断开（agent 被终止、调用被取消）
+    Withdrawn,
+}
+
+fn answer_source(response: &str) -> String {
+    serde_json::from_str::<serde_json::Value>(response)
+        .ok()
+        .and_then(|v| v.pointer("/metadata/source").and_then(|s| s.as_str()).map(str::to_string))
+        .unwrap_or_default()
 }
 
 type Notify = Arc<dyn Fn(QueueChange) + Send + Sync>;
@@ -31,6 +49,8 @@ struct Inner {
     drafts: HashSet<String>,
     /// 用户从待会处理点回来的卡片：想自己答，全权模式不代答（超时照常计时）。
     user_held: HashSet<String>,
+    /// 还没通知出去的离开原因
+    resolved: Vec<(String, Resolution)>,
 }
 
 impl Inner {
@@ -127,6 +147,7 @@ impl QueueHost {
                 self.mutate(|inner| {
                     inner.waiters.remove(&id);
                     inner.forget(&id);
+                    inner.resolved.push((id.clone(), Resolution::Withdrawn));
                 });
             }
         }
@@ -142,14 +163,14 @@ impl QueueHost {
     /// 通知时重新读队列：不论多个改动的通知谁先谁后，界面最后看到的都是最新队列。
     fn notify_latest(&self) {
         let mut notified_head = self.notified_head.lock().unwrap();
-        let (cards, parked) = {
-            let inner = self.inner.lock().unwrap();
-            (inner.queue.snapshot(), inner.queue.parked_snapshot())
+        let (cards, parked, resolved) = {
+            let mut inner = self.inner.lock().unwrap();
+            (inner.queue.snapshot(), inner.queue.parked_snapshot(), std::mem::take(&mut inner.resolved))
         };
         let head = cards.first().map(|c| c.id.clone());
         let head_changed = *notified_head != head;
         *notified_head = head;
-        (self.notify)(QueueChange { cards, parked, head_changed });
+        (self.notify)(QueueChange { cards, parked, head_changed, resolved });
     }
 
     pub fn snapshot(&self) -> Vec<Card> {
@@ -161,9 +182,14 @@ impl QueueHost {
         if !self.inner.lock().unwrap().waiters.contains_key(id) {
             return false;
         }
+        let source = answer_source(&response);
         let waiter = self.mutate(|inner| {
             inner.forget(id);
-            inner.waiters.remove(id)
+            let waiter = inner.waiters.remove(id);
+            if waiter.is_some() {
+                inner.resolved.push((id.to_string(), Resolution::Answered { source }));
+            }
+            waiter
         });
         waiter.map_or(false, |tx| tx.send(response).is_ok())
     }

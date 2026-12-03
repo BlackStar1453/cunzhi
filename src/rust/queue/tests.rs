@@ -511,3 +511,51 @@ async fn switching_to_full_later_still_answers_a_card_brought_back_earlier() {
     assert_eq!(f.host.auto_answer_due(now(), &cfg(Mode::Full, 60)), 1);
     reply(asking.await.unwrap());
 }
+
+// ---- 卡片离开的原因（ADR-0007 第 3 步：其它端标「已在 X 端回答」）----
+use super::host::Resolution;
+
+fn resolved(f: &Fixture) -> Vec<(String, Resolution)> {
+    f.changes.lock().unwrap().iter().flat_map(|c| c.resolved.clone()).collect()
+}
+
+#[tokio::test]
+async fn answered_card_reports_its_source() {
+    let f = start_host().await;
+    let asking = spawn_ask(&f.path, "a");
+    wait_until(|| ids(&f.host) == ["a"]).await;
+    let response = serde_json::json!({ "user_input": "好", "metadata": { "source": "feishu" } });
+    assert!(f.host.answer("a", response.to_string()));
+    asking.await.unwrap().unwrap();
+    assert_eq!(resolved(&f), vec![("a".to_string(), Resolution::Answered { source: "feishu".into() })]);
+}
+
+#[tokio::test]
+async fn answer_without_metadata_has_empty_source() {
+    let f = start_host().await;
+    let asking = spawn_ask(&f.path, "a");
+    wait_until(|| ids(&f.host) == ["a"]).await;
+    assert!(f.host.answer("a", "\"好\"".into()));
+    asking.await.unwrap().unwrap();
+    assert_eq!(resolved(&f), vec![("a".to_string(), Resolution::Answered { source: String::new() })]);
+}
+
+#[tokio::test]
+async fn disconnected_asker_reports_withdrawn_once() {
+    let f = start_host().await;
+    let asking = spawn_ask(&f.path, "a");
+    wait_until(|| ids(&f.host) == ["a"]).await;
+    asking.abort();
+    wait_until(|| f.host.snapshot().is_empty()).await;
+    wait_until(|| !resolved(&f).is_empty()).await;
+    assert_eq!(resolved(&f), vec![("a".to_string(), Resolution::Withdrawn)]);
+}
+
+#[tokio::test]
+async fn parking_is_not_a_resolution() {
+    let f = start_host().await;
+    let _asking = spawn_ask(&f.path, "a");
+    wait_until(|| ids(&f.host) == ["a"]).await;
+    assert!(f.host.park("a"));
+    assert!(resolved(&f).is_empty());
+}
