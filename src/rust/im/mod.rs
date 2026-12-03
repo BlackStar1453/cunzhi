@@ -5,3 +5,4 @@ pub mod channel;
 pub mod telegram;
 pub mod typed;
 pub mod router;
+pub mod hub;
