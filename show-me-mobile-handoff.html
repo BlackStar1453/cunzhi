@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<script>(function(){var t=localStorage.getItem('showme-theme');if(!t){t=matchMedia('(prefers-color-scheme: light)').matches?'light':'dark'}document.documentElement.setAttribute('data-theme',t)})();</script>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>手机 ↔ 电脑无缝切换 Claude Code：思路图</title>
+<style>
+:root{
+  --bg:#0f1115;--panel:#171a21;--panel2:#1e222b;--panel0:#12141a;--line:#2a2f3a;--line2:#3a4150;
+  --tx:#e6e8ee;--mut:#a4abba;--dim:#6c7383;--code-tx:#c9d1e3;
+  --blue:#5b9cff;--blue-bg:#16243d;--blue-line:#2c4a7a;--blue-tx:#a9caff;
+  --good:#3fbf7f;--good-bg:#132a20;--good-line:#25603f;--good-tx:#9be3bd;
+  --leak:#ef5b5b;--leak-bg:#2e1517;--leak-line:#6b2a2d;--leak-tx:#f5a9a9;
+  --warn:#e5a33b;--warn-bg:#2c2212;--warn-line:#6a4f1f;--warn-tx:#f2cd8d;
+  --pur:#a77bf3;--pur-bg:#221a35;--pur-line:#4a3878;--pur-tx:#d0b9fb;
+}
+:root[data-theme="light"]{
+  --bg:#f6f7f9;--panel:#ffffff;--panel2:#f0f2f6;--panel0:#fafbfc;--line:#dde1e8;--line2:#c6ccd7;
+  --tx:#1b1f27;--mut:#4e5665;--dim:#8a91a0;--code-tx:#2b3445;
+  --blue:#2f6fdb;--blue-bg:#e8f0fd;--blue-line:#a9c4f2;--blue-tx:#1d4fa8;
+  --good:#1f9a5c;--good-bg:#e5f6ed;--good-line:#9ed5b6;--good-tx:#14693e;
+  --leak:#d23c3c;--leak-bg:#fdeaea;--leak-line:#efb0b0;--leak-tx:#9a2323;
+  --warn:#c27d12;--warn-bg:#fdf3e1;--warn-line:#eccd92;--warn-tx:#7d4f06;
+  --pur:#7b4fd6;--pur-bg:#f1ebfd;--pur-line:#cbb6f3;--pur-tx:#5430a3;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.65 -apple-system,"PingFang SC","Helvetica Neue",sans-serif}
+nav{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:12px;padding:10px 20px;background:var(--panel);border-bottom:1px solid var(--line);flex-wrap:wrap}
+nav b{font-size:15px}
+nav a{color:var(--mut);text-decoration:none;font-size:13px}
+nav a:hover{color:var(--blue)}
+nav .sp{flex:1}
+#themeBtn{background:var(--panel2);color:var(--tx);border:1px solid var(--line2);border-radius:8px;padding:3px 10px;cursor:pointer}
+main{max-width:980px;margin:0 auto;padding:20px 16px 80px}
+section{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 18px 16px;margin:18px 0}
+h1{font-size:22px;margin:6px 0 4px}
+h2{font-size:18px;margin:0 0 8px;display:flex;align-items:center;gap:10px}
+.n{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:50%;background:var(--blue-bg);color:var(--blue-tx);border:1px solid var(--blue-line);font-size:13px;flex:none}
+p{margin:6px 0}
+.mut{color:var(--mut)}
+code{font-family:ui-monospace,Menlo,monospace;font-size:13px;color:var(--code-tx);background:var(--panel2);padding:1px 5px;border-radius:5px}
+.stage{background:var(--panel0);border:1px solid var(--line);border-radius:10px;padding:12px;margin-top:10px;overflow-x:auto}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;align-items:center}
+button.b{background:var(--panel2);color:var(--tx);border:1px solid var(--line2);border-radius:8px;padding:5px 12px;cursor:pointer;font-size:13px}
+button.b:hover{border-color:var(--blue)}
+button.b.on{background:var(--blue-bg);border-color:var(--blue-line);color:var(--blue-tx)}
+.readout{margin-top:10px;padding:10px 12px;border-left:3px solid var(--blue);background:var(--panel2);border-radius:0 8px 8px 0;min-height:44px}
+.readout.bad{border-left-color:var(--leak)}
+.readout.ok{border-left-color:var(--good)}
+/* sequence lanes */
+.seq{min-width:620px}
+.lanes{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:6px}
+.lane{text-align:center;font-size:12px;font-weight:600;padding:6px 4px;border-radius:8px;background:var(--panel2);border:1px solid var(--line);color:var(--mut)}
+.lane.act{color:var(--tx);border-color:var(--blue-line)}
+.rows{display:flex;flex-direction:column;gap:4px;position:relative}
+.rows::before{content:"";position:absolute;inset:0;background:
+  linear-gradient(90deg,transparent calc(12.5% - 1px),var(--line) calc(12.5% - 1px),var(--line) 12.5%,transparent 12.5%,transparent calc(37.5% - 1px),var(--line) calc(37.5% - 1px),var(--line) 37.5%,transparent 37.5%,transparent calc(62.5% - 1px),var(--line) calc(62.5% - 1px),var(--line) 62.5%,transparent 62.5%,transparent calc(87.5% - 1px),var(--line) calc(87.5% - 1px),var(--line) 87.5%,transparent 87.5%);pointer-events:none}
+.row{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;position:relative;opacity:.28;transition:opacity .25s}
+.row.shown{opacity:1}
+.row.cur .msg{box-shadow:0 0 0 2px var(--blue)}
+.msg{font-size:12.5px;padding:5px 8px;border-radius:8px;background:var(--blue-bg);border:1px solid var(--blue-line);color:var(--blue-tx);text-align:center;position:relative;z-index:1}
+.msg.self{background:var(--pur-bg);border-color:var(--pur-line);color:var(--pur-tx);border-style:dashed}
+.msg.bad{background:var(--leak-bg);border-color:var(--leak-line);color:var(--leak-tx);border-style:dashed}
+.msg.ok{background:var(--good-bg);border-color:var(--good-line);color:var(--good-tx)}
+.msg .ar{font-weight:700}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--mut);margin-top:8px}
+.legend span{display:inline-flex;align-items:center;gap:5px}
+.sw{width:14px;height:10px;border-radius:3px;display:inline-block;border:1px solid}
+/* arch */
+.arch{display:grid;grid-template-columns:1fr 1.25fr 1fr;gap:12px;min-width:620px;align-items:stretch}
+.col{display:flex;flex-direction:column;gap:8px}
+.box{border:1px solid var(--line2);border-radius:10px;padding:8px 10px;background:var(--panel2);font-size:13px}
+.box h4{margin:0 0 3px;font-size:13px}
+.box.new{border-color:var(--good-line);background:var(--good-bg)}
+.box.new h4{color:var(--good-tx)}
+.box.fix{border-color:var(--warn-line);background:var(--warn-bg);border-style:dashed}
+.box.fix h4{color:var(--warn-tx)}
+.box.old{opacity:.75}
+.tag{display:inline-block;font-size:11px;padding:0 6px;border-radius:6px;margin-left:4px;border:1px solid}
+.tag.new{color:var(--good-tx);border-color:var(--good-line)}
+.tag.fix{color:var(--warn-tx);border-color:var(--warn-line)}
+.tag.keep{color:var(--mut);border-color:var(--line2)}
+/* router */
+.ctl{display:flex;flex-wrap:wrap;gap:16px;align-items:center;font-size:13px}
+.ctl label{display:flex;align-items:center;gap:6px}
+.path{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:10px}
+.node{padding:5px 10px;border-radius:8px;border:1px solid var(--line2);background:var(--panel2);font-size:12.5px;color:var(--dim)}
+.node.hit{color:var(--tx);border-color:var(--blue-line);background:var(--blue-bg)}
+.node.end{color:var(--good-tx);border-color:var(--good-line);background:var(--good-bg)}
+.node.ask{color:var(--warn-tx);border-color:var(--warn-line);background:var(--warn-bg);border-style:dashed}
+.chev{color:var(--dim)}
+/* table */
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th,td{border-bottom:1px solid var(--line);padding:7px 8px;text-align:left;vertical-align:top}
+th{color:var(--mut);font-weight:600;font-size:12.5px}
+.st{font-size:12px;padding:1px 8px;border-radius:10px;border:1px solid;white-space:nowrap}
+.st.done{color:var(--good-tx);border-color:var(--good-line);background:var(--good-bg)}
+.st.todo{color:var(--warn-tx);border-color:var(--warn-line);background:var(--warn-bg);border-style:dashed}
+.st.chg{color:var(--pur-tx);border-color:var(--pur-line);background:var(--pur-bg);border-style:dashed}
+.tw{overflow-x:auto}
+ol.sl{margin:6px 0;padding-left:22px}
+ol.sl li{margin:4px 0}
+</style>
+</head>
+<body>
+<nav>
+  <b>手机 ↔ 电脑 无缝切换</b>
+  <a href="#why">①现状</a><a href="#arch">②目标架构</a><a href="#scenes">③三个场景</a><a href="#route">④打字即回答</a><a href="#inject">⑤主动发消息</a><a href="#decide">⑥决策清单</a><a href="#plan">⑦实施顺序</a>
+  <span class="sp"></span><button id="themeBtn" title="切换明暗">☾</button>
+</nav>
+<main>
+<h1>一句话目标</h1>
+<p>同一个任务，<b>在电脑上答也行，在手机上答也行</b>，在哪边做完都一样。手机入口用<b>国内直连的飞书</b>（不用翻墙），官方 Remote Control 只作备用。</p>
+<p class="mut">本页依据：官方文档调研（Remote Control / Channels）+ 对 <code>~/cunzhi</code> 代码的只读分析。每一节可以点按钮一步一步看。</p>
+
+<section id="why">
+  <h2><span class="n">1</span>现状：为什么出门就卡住</h2>
+  <p class="mut">四条竖线代表四个角色。红色虚线框 = 代码里找到的问题点。</p>
+  <div class="stage"><div class="seq" id="seqWhy"></div></div>
+  <div class="bar"><button class="b" data-k="why" data-a="prev">上一步</button><button class="b" data-k="why" data-a="next">下一步 (<span class="cnt">0/0</span>)</button><button class="b" data-k="why" data-a="all">全部展开</button><button class="b" data-k="why" data-a="reset">重置</button></div>
+  <div class="readout" id="roWhy"></div>
+</section>
+
+<section id="arch">
+  <h2><span class="n">2</span>目标架构：在 cunzhi 后端加一个「IM 路由器」</h2>
+  <p>核心改动只有一条：<b>手机端的回答不再绕前端弹窗，而是由后端直接交给提问队列</b>。弹窗和飞书变成平级的两个「回答入口」。</p>
+  <div class="stage">
+    <div class="arch">
+      <div class="col">
+        <div class="box"><h4>Claude 会话 ×N</h4>每个会话一个 MCP 进程，调用 <code>zhi</code> 后阻塞等待</div>
+        <div class="box fix"><h4>请求里补上 session_id <span class="tag fix">要改</span></h4>现在只带目录；同一目录开两个会话就分不开</div>
+        <div class="box new"><h4>hooks <span class="tag new">新增</span></h4>PostToolUse / Stop 读收件箱，把手机消息注入会话</div>
+      </div>
+      <div class="col">
+        <div class="box old"><h4>提问队列 QueueHost <span class="tag keep">保留</span></h4>按请求 id 排队；<code>answer()</code> 先到先得，后到的自动作废（已有）</div>
+        <div class="box new"><h4>IM 路由器 <span class="tag new">新增</span></h4>订阅队列变化 → 推送<b>所有</b>待答卡片；收到手机消息 → 判断归哪张卡 / 哪个会话 → 直接调 <code>answer()</code>；答完通知其它入口「已回答」</div>
+        <div class="box new"><h4>收件箱（按 session_id） <span class="tag new">新增</span></h4>存手机发来的「不是回答卡片」的消息</div>
+        <div class="box new"><h4><code>/new</code> 启动器 <span class="tag new">新增</span></h4>白名单目录 → 在 tmux 里起交互式 claude</div>
+      </div>
+      <div class="col">
+        <div class="box old"><h4>Mac 弹窗 <span class="tag keep">保留</span></h4>照常跳到最前，帮你集中注意力</div>
+        <div class="box new"><h4>trait ImChannel <span class="tag new">新增</span></h4>发卡片 / 标记已回答 / 事件流，三个方法</div>
+        <div class="box new"><h4>飞书（长连接） <span class="tag new">新增</span></h4>Mac 不需要公网地址；交互卡片可原地更新</div>
+        <div class="box old"><h4>Telegram <span class="tag keep">迁入 trait 后冻结</span></h4>现在的逻辑散在 commands.rs / core.rs，没有抽象层</div>
+      </div>
+    </div>
+  </div>
+  <div class="readout">读法：左列是「谁在问」，中列是「cunzhi 后端」，右列是「你在哪回答」。<b>绿色 = 新增</b>，<b>橙色虚线 = 要改的现有代码</b>，灰色 = 原样保留。</div>
+</section>
+
+<section id="scenes">
+  <h2><span class="n">3</span>三个场景，一步一步走</h2>
+  <div class="bar" id="sceneTabs"><button class="b on" data-s="desk">A. 在电脑前</button><button class="b" data-s="walk">B. 出门散步</button><button class="b" data-s="new">C. 手机开新任务</button></div>
+  <div class="stage"><div class="seq" id="seqScene"></div></div>
+  <div class="bar"><button class="b" data-k="scene" data-a="prev">上一步</button><button class="b" data-k="scene" data-a="next">下一步 (<span class="cnt">0/0</span>)</button><button class="b" data-k="scene" data-a="all">全部展开</button><button class="b" data-k="scene" data-a="reset">重置</button></div>
+  <div class="readout" id="roScene"></div>
+  <div class="legend"><span><i class="sw" style="background:var(--blue-bg);border-color:var(--blue-line)"></i>消息流向</span><span><i class="sw" style="background:var(--pur-bg);border-color:var(--pur-line);border-style:dashed"></i>内部处理</span><span><i class="sw" style="background:var(--good-bg);border-color:var(--good-line)"></i>结果</span><span><i class="sw" style="background:var(--leak-bg);border-color:var(--leak-line);border-style:dashed"></i>问题点</span></div>
+</section>
+
+<section id="route">
+  <h2><span class="n">4</span>打字即回答：一条飞书消息归到哪里</h2>
+  <p class="mut">调下面三个条件，看路由器怎么走。规则：引用了卡片 → 回答那张；没引用且只有 1 张 → 自动归它；多张 → 反问；0 张 → 当成发给会话的消息（见第 5 节）。</p>
+  <div class="stage">
+    <div class="ctl">
+      <label>待答卡片数 <input type="range" id="rCards" min="0" max="3" step="1" value="1"> <b id="rCardsV">1</b></label>
+      <label><input type="checkbox" id="rQuote"> 引用回复了某张卡片</label>
+      <label><input type="checkbox" id="rNum"> 内容是纯数字（如「2」）</label>
+    </div>
+    <div class="path" id="rPath"></div>
+  </div>
+  <div class="readout" id="roRoute"></div>
+</section>
+
+<section id="inject">
+  <h2><span class="n">5</span>主动发消息给会话：会话状态不同，送法不同</h2>
+  <p class="mut">「主动发消息」= 不是回答卡片，而是像「做完顺便跑一下测试」这种追加指令。消息先进 cunzhi 收件箱，再看会话处在哪种状态。</p>
+  <div class="bar" id="injTabs"><button class="b on" data-i="busy">正在干活</button><button class="b" data-i="end">一轮刚结束</button><button class="b" data-i="idleT">空闲（在 tmux 里）</button><button class="b" data-i="idle">空闲（普通终端）</button></div>
+  <div class="stage" id="injStage"></div>
+  <div class="readout" id="roInj"></div>
+</section>
+
+<section id="decide">
+  <h2><span class="n">6</span>决策清单</h2>
+  <div class="tw"><table>
+    <thead><tr><th>#</th><th>决策</th><th>结论 / 推荐</th><th>状态</th></tr></thead>
+    <tbody>
+      <tr><td>—</td><td>保留 zhi 弹窗</td><td>保留，它帮你集中注意力</td><td><span class="st done">已定</span></td></tr>
+      <tr><td>—</td><td>手机主入口</td><td>cunzhi + 国内 IM（不依赖翻墙）；官方 RC 开 <code>remoteControlAtStartup</code> 作备用</td><td><span class="st done">已定</span></td></tr>
+      <tr><td>—</td><td>离开模式 / 超时降级到 AskUserQuestion</td><td>不做：两端同时推送后就不需要了</td><td><span class="st done">已定</span></td></tr>
+      <tr><td>D1</td><td>接哪个 IM</td><td>飞书自建应用机器人（长连接）；Telegram 迁入 trait 后冻结</td><td><span class="st todo">待你确认</span></td></tr>
+      <tr><td>D2</td><td>卡片怎么推</td><td>所有待答卡片都推（现在只推队首）；先答先得；另一端标「已在 X 端回答」</td><td><span class="st todo">待你确认</span></td></tr>
+      <tr><td>D3</td><td>打字即回答</td><td>第 4 节的路由规则 + 纯数字映射选项</td><td><span class="st todo">待你确认</span></td></tr>
+      <tr><td>D4</td><td>主动发消息</td><td>PostToolUse + Stop hook；空闲会话靠 tmux 注入；普通终端里的空闲会话只提醒</td><td><span class="st chg">代码审查后调整</span></td></tr>
+      <tr><td>D5</td><td><code>/new</code> 开在哪</td><td><b>tmux 会话</b>，不是新 Terminal 窗口：能注入、能看输出、回家 <code>tmux attach</code> 接着用</td><td><span class="st chg">代码审查后调整</span></td></tr>
+      <tr><td>D6</td><td>安全</td><td>只认你本人飞书账号；<code>/new</code> 只允许白名单目录；权限模式同平时（bypass）</td><td><span class="st todo">待你确认</span></td></tr>
+      <tr><td>D7</td><td>会话标识</td><td>zhi 请求补上 Claude 的 session_id（D4 依赖它）</td><td><span class="st chg">代码审查新发现</span></td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="plan">
+  <h2><span class="n">7</span>建议的实施顺序（每步都能单独验收）</h2>
+  <ol class="sl">
+    <li><b>先修现有 bug</b>：手机回答改成后端直接调 <code>answer()</code>，不再绕弹窗 webview（修「点发送没传回来」）。Telegram 立刻受益。</li>
+    <li>抽出 <code>trait ImChannel</code>，把 Telegram 迁进去（行为不变）。</li>
+    <li>推送所有待答卡片 + 「已回答」标记。</li>
+    <li>打字即回答的路由（第 4 节）。</li>
+    <li>接入飞书长连接 —— 到这一步，「出门散步」场景已经能用。</li>
+    <li>补 session_id + 收件箱 + hooks（第 5 节前两种状态）。</li>
+    <li><code>/new</code> + tmux（第 3 节场景 C、第 5 节 tmux 状态）。</li>
+  </ol>
+  <div class="readout ok">第 1–5 步解决「出门会卡住」；第 6–7 步解决「手机主动下命令」。可以先做完 1–5 用一周，再决定 6–7。</div>
+</section>
+</main>
+
+<script>
+(function(){
+  var root=document.documentElement,btn=document.getElementById('themeBtn');
+  function sync(){btn.textContent=root.getAttribute('data-theme')==='light'?'☾':'☀'}
+  btn.onclick=function(){var t=root.getAttribute('data-theme')==='light'?'dark':'light';root.setAttribute('data-theme',t);localStorage.setItem('showme-theme',t);sync()};sync();
+
+  var LANES=['手机 IM','cunzhi 后端','Mac 弹窗','Claude 会话'];
+  // step: [from,to,text,kind,note]  kind: ''|'self'|'bad'|'ok'
+  var DATA={
+    why:{lanes:['手机 Telegram','cunzhi 后端','Mac 弹窗','Claude 会话'],steps:[
+      [3,1,'zhi 提问（只带目录，没有会话 id）','','提问经 Unix socket 交给常驻的队列进程；zhi 一直阻塞到拿到答案。'],
+      [1,2,'弹窗跳到最前','','你在电脑前时，这一路没有问题。'],
+      [1,0,'只推送队首这一张卡片','bad','同时有多张卡片时，只有第一张会到手机。队首换了，旧的监听就停掉。'],
+      [0,1,'你打字回复','bad','文字只会覆盖弹窗输入框，不会提交；连发几条只留最后一条。'],
+      [0,1,'你点「↗️发送」','','后端立刻回手机「✅ 发送成功」……'],
+      [1,2,'转给弹窗前端再提交','bad','……但真正提交要绕到弹窗 webview。没选选项又没打字时被静默丢弃；窗口收起时可能被系统节流。手机上却显示成功了。'],
+      [3,3,'一直卡住，直到无人值守超时按推荐项继续','bad','结果：你在外面没法做选择，任务要么卡住，要么替你选了推荐项。']
+    ]},
+    desk:{steps:[
+      [3,1,'zhi 提问（带 session_id）','','会话发起提问，带上会话标识。'],
+      [1,2,'弹窗跳到最前','','和现在一样，帮你集中注意力。'],
+      [1,0,'同时推送飞书卡片','','同一张卡片也发到手机，你看不看都行。'],
+      [2,1,'你在电脑上点选项','',''],
+      [1,3,'返回答案，会话继续','ok','先到先得：电脑先答，用电脑的答案。'],
+      [1,0,'飞书卡片原地改成「已在电脑端回答」','ok','手机上不会留下一张还能点的旧卡片。']
+    ]},
+    walk:{steps:[
+      [3,1,'zhi 提问','',''],
+      [1,2,'弹窗弹出（没人看）','',''],
+      [1,0,'推送飞书卡片，手机来通知','',''],
+      [0,1,'你直接打字「用方案 2」','','不用点「发送」或「继续」。'],
+      [1,1,'路由：只有 1 张待答卡片 → 归它','self','规则见第 4 节。'],
+      [1,3,'返回答案，会话继续','ok','后端直接调 answer()，不经过弹窗。'],
+      [1,2,'弹窗自动撤下','ok','回家时不会看到一堆过期弹窗。'],
+      [0,1,'你又发「做完顺便跑测试」','','这次没有待答卡片 → 当成发给会话的消息。'],
+      [1,1,'存进这个会话的收件箱','self','按 session_id 存。'],
+      [1,3,'下一次工具调用后，hook 把消息注入','ok','会话看到你的追加指令，接着干。见第 5 节。']
+    ]},
+    new:{steps:[
+      [0,1,'/new ~/blog 修构建','',''],
+      [1,1,'校验：是你本人 + 目录在白名单','self','防止别人或误操作在任意目录起会话。'],
+      [1,3,'在 tmux 里起交互式 claude「修构建」','','tmux 会话名如 blog-1；会话自动连上官方 RC（备用入口）。'],
+      [1,0,'回执：已启动 blog-1','ok',''],
+      [3,1,'干活中需要问你 → zhi 提问','','之后和场景 B 完全一样。'],
+      [3,3,'回到电脑：tmux attach -t blog-1 接着用','ok','电脑上看到的就是同一个会话，没有交接。']
+    ]}
+  };
+
+  function buildSeq(el,lanes,steps){
+    var h='<div class="lanes">'+lanes.map(function(l,i){return '<div class="lane" data-l="'+i+'">'+l+'</div>'}).join('')+'</div><div class="rows">';
+    steps.forEach(function(s,i){
+      var f=s[0],t=s[1],a=Math.min(f,t),b=Math.max(f,t),cls=s[3]||'';
+      if(f===t&&!cls)cls='self';
+      var arrow=f===t?'⟲ ':(t>f?'':'← ');var tail=(f!==t&&t>f)?' →':'';
+      h+='<div class="row" data-i="'+i+'"><div class="msg '+cls+'" style="grid-column:'+(a+1)+' / '+(b+2)+'"><span class="ar">'+arrow+'</span>'+(i+1)+'. '+s[2]+'<span class="ar">'+tail+'</span></div></div>';
+    });
+    el.innerHTML=h+'</div>';
+  }
+  var players={};
+  function makePlayer(key,el,ro,getSet){
+    var p={i:0,set:null};
+    p.load=function(){p.set=getSet();buildSeq(el,p.set.lanes||LANES,p.set.steps);p.i=0;p.render()};
+    p.render=function(){
+      var rows=el.querySelectorAll('.row'),N=p.set.steps.length;
+      rows.forEach(function(r,j){r.classList.toggle('shown',j<p.i);r.classList.toggle('cur',j===p.i-1)});
+      el.querySelectorAll('.lane').forEach(function(l){l.classList.remove('act')});
+      document.querySelectorAll('[data-k="'+key+'"] .cnt').forEach(function(c){c.textContent=p.i+'/'+N});
+      ro.classList.remove('bad','ok');
+      if(p.i===0){ro.textContent='点「下一步」开始。';return}
+      var s=p.set.steps[p.i-1];
+      [s[0],s[1]].forEach(function(x){var l=el.querySelector('.lane[data-l="'+x+'"]');if(l)l.classList.add('act')});
+      ro.textContent=(p.i)+'/'+N+'：'+s[2]+(s[4]?' —— '+s[4]:'');
+      if(s[3]==='bad')ro.classList.add('bad');if(s[3]==='ok')ro.classList.add('ok');
+    };
+    p.act=function(a){var N=p.set.steps.length;if(a==='next'&&p.i<N)p.i++;if(a==='prev'&&p.i>0)p.i--;if(a==='all')p.i=N;if(a==='reset')p.i=0;p.render()};
+    players[key]=p;p.load();return p;
+  }
+  makePlayer('why',document.getElementById('seqWhy'),document.getElementById('roWhy'),function(){return DATA.why});
+  var scene='desk';
+  makePlayer('scene',document.getElementById('seqScene'),document.getElementById('roScene'),function(){return DATA[scene]});
+  document.querySelectorAll('button[data-k]').forEach(function(b){b.onclick=function(){players[b.dataset.k].act(b.dataset.a)}});
+  document.querySelectorAll('#sceneTabs button').forEach(function(b){b.onclick=function(){
+    document.querySelectorAll('#sceneTabs button').forEach(function(x){x.classList.remove('on')});b.classList.add('on');scene=b.dataset.s;players.scene.load()}});
+
+  // router
+  var rc=document.getElementById('rCards'),rq=document.getElementById('rQuote'),rn=document.getElementById('rNum');
+  function route(){
+    var n=+rc.value,q=rq.checked,num=rn.checked;document.getElementById('rCardsV').textContent=n;
+    rq.disabled=n===0;if(n===0)rq.checked=q=false;
+    var nodes=[['收到飞书消息','hit']],msg,cls='ok';
+    if(n===0){nodes.push(['没有待答卡片','hit']);nodes.push(['当成发给会话的消息 → 收件箱','end']);msg='没有卡片在等回答，这条消息被当成追加指令。只开着一个会话就直接投递；开着多个会话时，机器人反问发给哪个（第 5 节）。';cls=''}
+    else if(q){nodes.push(['引用了某张卡片','hit']);nodes.push([num?'数字 → 选该卡第 N 个选项':'文字 → 作为该卡的回答','end']);msg='引用回复最可靠：不管有几张卡片，都能准确归属。'}
+    else if(n===1){nodes.push(['没引用，只有 1 张','hit']);nodes.push([num?'数字 → 选第 N 个选项':'文字 → 作为这张卡的回答','end']);msg='最常见的情况：直接打字就提交，不用点任何按钮。'}
+    else{nodes.push(['没引用，有 '+n+' 张','hit']);nodes.push(['机器人反问「答哪张？」列出项目 + 问题摘要','ask']);msg='不猜。你点选或引用后再提交。这条消息先暂存，选好卡片后自动作为回答。';cls='bad'}
+    document.getElementById('rPath').innerHTML=nodes.map(function(x,i){return (i?'<span class="chev">›</span>':'')+'<span class="node '+x[1]+'">'+x[0]+'</span>'}).join('');
+    var ro=document.getElementById('roRoute');ro.className='readout '+cls;ro.textContent=msg;
+  }
+  [rc,rq,rn].forEach(function(e){e.oninput=route;e.onchange=route});route();
+
+  // inject
+  var INJ={
+    busy:{steps:['收件箱有新消息','会话调用任意工具','PostToolUse hook 读收件箱','以 additionalContext 注入'],end:2,ok:true,txt:'最常见。会话正在干活，几秒到几十秒内就会调用下一个工具，消息随之送达。第一版就做。'},
+    end:{steps:['收件箱有新消息','会话准备结束这一轮','Stop hook 读收件箱','返回 block + 消息作为理由，会话接着干'],end:2,ok:true,txt:'会话刚干完、正要停下时，用 Stop hook 把你的消息续上，它不会停。第一版就做。'},
+    idleT:{steps:['收件箱有新消息','会话已停下，在等输入','hook 都不会触发','cunzhi 用 tmux send-keys 把消息打进去'],end:3,ok:true,txt:'只有放在 tmux 里的会话才能这样送（例如用 /new 开的）。这是 D5 选 tmux 的主要原因。'},
+    idle:{steps:['收件箱有新消息','会话已停下，在普通终端里','hook 不触发，也没法模拟输入','飞书提醒：「该会话空闲，请用 /new 或回电脑」'],end:3,ok:false,txt:'官方 Channels 能做到，但每次启动都要带 dangerous 开关，而且多会话怎么路由文档里没写，所以暂不采用。'}
+  };
+  function inj(k){
+    var d=INJ[k];document.getElementById('injStage').innerHTML='<div class="path">'+d.steps.map(function(s,i){var c=i===d.steps.length-1?(d.ok?'end':'ask'):'hit';return (i?'<span class="chev">›</span>':'')+'<span class="node '+c+'">'+s+'</span>'}).join('')+'</div>';
+    var ro=document.getElementById('roInj');ro.className='readout '+(d.ok?'ok':'bad');ro.textContent=d.txt;
+  }
+  document.querySelectorAll('#injTabs button').forEach(function(b){b.onclick=function(){document.querySelectorAll('#injTabs button').forEach(function(x){x.classList.remove('on')});b.classList.add('on');inj(b.dataset.i)}});
+  inj('busy');
+})();
+</script>
+</body>
+</html>
